@@ -23,9 +23,15 @@ namespace HelpDesk.Api.Data
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.HasSequence<int>(
+                    "TicketNumberSequence",
+                    "dbo")
+                .StartsAt(1)
+                .IncrementsBy(1);
+
             modelBuilder.ApplyConfigurationsFromAssembly(
-                typeof(HelpDeskDbContext).Assembly
-                );
+                typeof(HelpDeskDbContext).Assembly);
         }
     }
 }

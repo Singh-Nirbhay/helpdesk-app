@@ -22,6 +22,8 @@ namespace HelpDesk.Api.Data.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.HasSequence<int>("TicketNumberSequence", "dbo");
+
             modelBuilder.Entity("HelpDesk.Api.Data.Entities.ApplicationUser", b =>
                 {
                     b.Property<string>("Id")
