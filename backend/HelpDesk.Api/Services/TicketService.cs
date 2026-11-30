@@ -55,10 +55,81 @@ public sealed class TicketService
         return TicketResult<TicketDetailDto>.Success(detail);
     }
 
+    public async Task<TicketResult<IReadOnlyList<TicketListItemDto>>>
+    ListAsync(
+        TicketCaller caller,
+        CancellationToken cancellationToken)
+    {
+        if (!CanReadTickets(caller))
+        {
+            return TicketResult<IReadOnlyList<TicketListItemDto>>
+                .Forbidden("You are not permitted to view tickets.");
+        }
+
+        var tickets = await GetVisibleTickets(caller)
+            .AsNoTracking()
+            .OrderByDescending(ticket => ticket.CreatedAt)
+            .ThenByDescending(ticket => ticket.Id)
+            .Select(ListProjection)
+            .ToListAsync(cancellationToken);
+
+        return TicketResult<IReadOnlyList<TicketListItemDto>>
+            .Success(tickets);
+    }
+
+    public async Task<TicketResult<TicketDetailDto>> GetByIdAsync(
+    int id,
+    TicketCaller caller,
+    CancellationToken cancellationToken)
+    {
+        if (!CanReadTickets(caller))
+        {
+            return TicketResult<TicketDetailDto>.Forbidden(
+                "You are not permitted to view tickets.");
+        }
+
+        var ticket = await GetVisibleTickets(caller)
+            .AsNoTracking()
+            .Where(ticket => ticket.Id == id)
+            .Select(DetailProjection)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (ticket is null)
+        {
+            return TicketResult<TicketDetailDto>.NotFound(
+                "Ticket not found.");
+        }
+
+        return TicketResult<TicketDetailDto>.Success(ticket);
+    }
+
     private static bool CanCreateTicket(TicketCaller caller)
     {
         return !string.IsNullOrWhiteSpace(caller.UserId)
             && caller.Role is AppRoles.Customer or AppRoles.Admin;
+    }
+
+    private static bool CanReadTickets(TicketCaller caller)
+    {
+        return !string.IsNullOrWhiteSpace(caller.UserId)
+            && caller.Role is AppRoles.Customer
+                or AppRoles.Agent
+                or AppRoles.Manager
+                or AppRoles.Admin;
+    }
+
+    private IQueryable<Ticket> GetVisibleTickets(TicketCaller caller)
+    {
+        return caller.Role switch
+        {
+            AppRoles.Customer => _context.Tickets
+                .Where(ticket => ticket.CreatedById == caller.UserId),
+
+            AppRoles.Agent or AppRoles.Manager or AppRoles.Admin
+                => _context.Tickets,
+
+            _ => _context.Tickets.Where(ticket => false)
+        };
     }
 
     private Task<bool> CreatorExistsAsync(
@@ -184,6 +255,22 @@ public sealed class TicketService
             UpdatedAt = now
         };
     }
+
+    private static readonly Expression<Func<Ticket, TicketListItemDto>>
+    ListProjection = ticket => new TicketListItemDto(
+        ticket.Id,
+        ticket.TicketNumber,
+        ticket.Title,
+        ticket.Category.Name,
+        ticket.Priority.Name,
+        ticket.Status,
+        ticket.CreatedBy.FullName,
+        ticket.AssignedTo == null
+            ? null
+            : ticket.AssignedTo.FullName,
+        ticket.CreatedAt,
+        ticket.UpdatedAt
+    );
 
     private Task<TicketDetailDto> LoadCreatedTicketAsync(
         int ticketId,
