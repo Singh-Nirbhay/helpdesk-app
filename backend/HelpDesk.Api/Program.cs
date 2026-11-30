@@ -116,6 +116,7 @@ builder.Services.AddAuthorization();
 //application service
 builder.Services.AddScoped<ILookupService, LookupService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<ITicketService, TicketService>();
 
 //Registering the option pattern
 builder.Services.AddOptions<JwtOptions>()
@@ -143,3 +144,8 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
+
+
+public partial class Program
+{
+}
