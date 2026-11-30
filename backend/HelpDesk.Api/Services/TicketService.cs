@@ -48,7 +48,7 @@ public sealed class TicketService
             caller.UserId,
             cancellationToken);
 
-        var detail = await LoadCreatedTicketAsync(
+        var detail = await LoadTicketDetailAsync(
             ticket.Id,
             cancellationToken);
 
@@ -60,7 +60,7 @@ public sealed class TicketService
         TicketCaller caller,
         CancellationToken cancellationToken)
     {
-        if (!CanReadTickets(caller))
+        if (!IsSupportedCaller(caller))
         {
             return TicketResult<IReadOnlyList<TicketListItemDto>>
                 .Forbidden("You are not permitted to view tickets.");
@@ -82,7 +82,7 @@ public sealed class TicketService
     TicketCaller caller,
     CancellationToken cancellationToken)
     {
-        if (!CanReadTickets(caller))
+        if (!IsSupportedCaller(caller))
         {
             return TicketResult<TicketDetailDto>.Forbidden(
                 "You are not permitted to view tickets.");
@@ -109,7 +109,7 @@ public sealed class TicketService
             && caller.Role is AppRoles.Customer or AppRoles.Admin;
     }
 
-    private static bool CanReadTickets(TicketCaller caller)
+    private static bool IsSupportedCaller(TicketCaller caller)
     {
         return !string.IsNullOrWhiteSpace(caller.UserId)
             && caller.Role is AppRoles.Customer
@@ -272,7 +272,7 @@ public sealed class TicketService
         ticket.UpdatedAt
     );
 
-    private Task<TicketDetailDto> LoadCreatedTicketAsync(
+    private Task<TicketDetailDto> LoadTicketDetailAsync(
         int ticketId,
         CancellationToken cancellationToken)
     {
