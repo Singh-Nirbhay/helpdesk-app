@@ -22,6 +22,8 @@ namespace HelpDesk.Api.Data.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.HasSequence<int>("TicketNumberSequence", "dbo");
+
             modelBuilder.Entity("HelpDesk.Api.Data.Entities.ApplicationUser", b =>
                 {
                     b.Property<string>("Id")
@@ -222,6 +224,12 @@ namespace HelpDesk.Api.Data.Migrations
 
                     b.Property<int>("PriorityId")
                         .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<int>("Status")
                         .HasColumnType("int");

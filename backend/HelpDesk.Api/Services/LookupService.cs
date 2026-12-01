@@ -31,4 +31,18 @@ public class LookupService : ILookupService
 
         return new LookupsResponseDto(categories, priorities);
     }
+
+    public async Task<IReadOnlyList<AssigneeLookupItemDto>>
+    GetAssigneesAsync(
+        CancellationToken cancellationToken)
+    {
+        return await EligibleAssigneeQuery.Create(_context)
+            .AsNoTracking()
+            .OrderBy(user => user.FullName)
+            .ThenBy(user => user.Id)
+            .Select(user => new AssigneeLookupItemDto(
+                user.Id,
+                user.FullName))
+            .ToListAsync(cancellationToken);
+    }
 }

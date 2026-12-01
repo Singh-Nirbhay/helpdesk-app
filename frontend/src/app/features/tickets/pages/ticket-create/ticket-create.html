@@ -1,0 +1,201 @@
+@let lookups = lookupState();
+@let submission = submissionState();
+
+<section class="ticket-create-page" aria-labelledby="page-title">
+
+  <a routerLink="/tickets" class="back-link">
+    &larr; Back to Tickets
+  </a>
+
+  <header class="page-header">
+    <h1 id="page-title">Create Ticket</h1>
+    <p>Provide the details of your support request.</p>
+  </header>
+
+  @if (submission.kind === 'created') {
+
+  <div class="state-panel" role="status">
+    <h2>Ticket created successfully</h2>
+
+    <a [routerLink]="['/tickets', submission.ticketId]"
+       class="primary-button">
+      Open Ticket
+    </a>
+  </div>
+
+  } @else {
+
+  @switch (lookups.kind) {
+
+  @case ('loading') {
+  <div class="state-panel" role="status">
+    Loading categories and priorities...
+  </div>
+  }
+
+  @case ('error') {
+  <div class="state-panel error-panel" role="alert">
+    <p>{{ lookups.message }}</p>
+
+    <button type="button"
+            class="secondary-button"
+            (click)="retryLookups()">
+      Retry
+    </button>
+  </div>
+  }
+
+  @case ('ready') {
+
+  <form class="ticket-form"
+        [formGroup]="form"
+        (ngSubmit)="submit()"
+        [attr.aria-busy]="isSaving()"
+        novalidate>
+
+    @if (submission.kind === 'error') {
+    <div class="submission-error" role="alert">
+      {{ submission.message }}
+    </div>
+    }
+
+    <fieldset [disabled]="isSaving()">
+
+      <div class="form-field">
+        <label for="title">Title *</label>
+
+        <input id="title"
+               type="text"
+               formControlName="title"
+               placeholder="Enter a short, descriptive title"
+               maxlength="200"
+               required
+               aria-describedby="title-error"
+               [attr.aria-invalid]="form.controls.title.touched
+                  && form.controls.title.invalid">
+
+        <div id="title-error">
+          @if (form.controls.title.touched
+          && form.controls.title.invalid) {
+          <p class="field-error">
+            Enter a valid title of up to 200 characters.
+          </p>
+          }
+        </div>
+      </div>
+
+      <div class="form-field">
+        <label for="description">Description *</label>
+
+        <textarea id="description"
+                  formControlName="description"
+                  placeholder="Describe the issue in detail..."
+                  rows="6"
+                  maxlength="4000"
+                  required
+                  aria-describedby="description-error"
+                  [attr.aria-invalid]="form.controls.description.touched
+                  && form.controls.description.invalid">
+              </textarea>
+
+        <div id="description-error">
+          @if (form.controls.description.touched
+          && form.controls.description.invalid) {
+          <p class="field-error">
+            Enter a valid description of up to 4,000 characters.
+          </p>
+          }
+        </div>
+      </div>
+
+      <div class="form-row">
+
+        <div class="form-field">
+          <label for="category">Category *</label>
+
+          <select id="category"
+                  formControlName="categoryId"
+                  required
+                  aria-describedby="category-error"
+                  [attr.aria-invalid]="form.controls.categoryId.touched
+                    && form.controls.categoryId.invalid">
+
+            <option [ngValue]="null">
+              Select category
+            </option>
+
+            @for (category of lookups.data.categories;
+            track category.id) {
+            <option [ngValue]="category.id">
+              {{ category.name }}
+            </option>
+            }
+          </select>
+
+          <div id="category-error">
+            @if (form.controls.categoryId.touched
+            && form.controls.categoryId.invalid) {
+            <p class="field-error">
+              Select a category.
+            </p>
+            }
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="priority">Priority *</label>
+
+          <select id="priority"
+                  formControlName="priorityId"
+                  required
+                  aria-describedby="priority-error"
+                  [attr.aria-invalid]="form.controls.priorityId.touched
+                    && form.controls.priorityId.invalid">
+
+            <option [ngValue]="null">
+              Select priority
+            </option>
+
+            @for (priority of lookups.data.priorities;
+            track priority.id) {
+            <option [ngValue]="priority.id">
+              {{ priority.name }}
+            </option>
+            }
+          </select>
+
+          <div id="priority-error">
+            @if (form.controls.priorityId.touched
+            && form.controls.priorityId.invalid) {
+            <p class="field-error">
+              Select a priority.
+            </p>
+            }
+          </div>
+        </div>
+
+      </div>
+
+      <div class="form-actions">
+        @if (!isSaving()) {
+        <a routerLink="/tickets"
+           class="secondary-button">
+          Cancel
+        </a>
+        }
+
+        <button type="submit"
+                class="primary-button"
+                [disabled]="isSaving()">
+
+          {{ isSaving() ? 'Creating...' : 'Create Ticket' }}
+
+        </button>
+      </div>
+
+    </fieldset>
+  </form>
+  }
+  }
+  }
+</section>

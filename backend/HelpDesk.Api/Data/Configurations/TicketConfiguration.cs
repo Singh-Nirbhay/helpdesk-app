@@ -37,7 +37,10 @@ public class TicketConfiguration
             .HasMaxLength(450)
             .IsRequired(false);
 
-    // Indexes
+        builder.Property(t => t.RowVersion)
+               .IsRowVersion();
+
+        // Indexes
 
         builder.HasIndex(t => t.TicketNumber)
            .IsUnique();

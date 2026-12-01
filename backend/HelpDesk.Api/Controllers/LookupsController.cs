@@ -1,5 +1,7 @@
-﻿using HelpDesk.Api.DTOs;
+﻿using HelpDesk.Api.Constants;
+using HelpDesk.Api.DTOs;
 using HelpDesk.Api.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HelpDesk.Api.Controllers;
@@ -23,5 +25,30 @@ public class LookupsController : ControllerBase
             .GetLookupsAsync(cancellationToken);
 
         return Ok(lookups);
+    }
+
+
+    [HttpGet("assignees")]
+    [Authorize(Roles =
+    $"{AppRoles.Agent},{AppRoles.Manager},{AppRoles.Admin}")]
+    [ResponseCache(
+    NoStore = true,
+    Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(
+    typeof(IReadOnlyList<AssigneeLookupItemDto>),
+    StatusCodes.Status200OK)]
+    [ProducesResponseType(
+    typeof(void),
+    StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(
+    typeof(void),
+    StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IReadOnlyList<AssigneeLookupItemDto>>>
+    GetAssignees(CancellationToken cancellationToken)
+    {
+        var assignees = await _lookupService
+            .GetAssigneesAsync(cancellationToken);
+
+        return Ok(assignees);
     }
 }

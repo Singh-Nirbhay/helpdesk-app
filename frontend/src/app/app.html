@@ -1,5 +1,4 @@
 <div class="app-shell">
-
   <header class="app-header">
 
     <a routerLink="/dashboard" class="app-brand">
@@ -8,8 +7,21 @@
 
     @if (authService.isAuthenticated()) {
 
-    @if (authService.session(); as session) {
+    <nav class="app-navigation" aria-label="Main navigation">
+      <a routerLink="/dashboard"
+         routerLinkActive="active"
+         ariaCurrentWhenActive="page">
+        Dashboard
+      </a>
 
+      <a routerLink="/tickets"
+         routerLinkActive="active"
+         ariaCurrentWhenActive="page">
+        Tickets
+      </a>
+    </nav>
+
+    @if (authService.session(); as session) {
     <div class="account-section">
 
       <div class="account-details">
@@ -29,15 +41,12 @@
       </button>
 
     </div>
-
     }
 
     } @else {
-
     <a routerLink="/login" class="login-link">
       Sign in
     </a>
-
     }
 
   </header>
@@ -46,13 +55,15 @@
   @if (logoutError(); as message) {
   <div class="shell-error" role="alert">
     {{ message }}
-    <a routerLink="/login">Open sign-in page</a>
+
+    <a routerLink="/login">
+      Open sign-in page
+    </a>
   </div>
   }
   }
 
   <main class="app-content">
-    <router-outlet />
+    <router-outlet></router-outlet>
   </main>
-
 </div>

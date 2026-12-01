@@ -1,0 +1,200 @@
+@let view = state();
+@let save = saveState();
+
+<section class="ticket-detail-page" aria-labelledby="page-title">
+  <a routerLink="/tickets" class="back-link">&larr; Back to Tickets</a>
+
+  @switch (view.kind) {
+    @case ('loading') {
+      <h1 id="page-title">Ticket Details</h1>
+      <div class="state-panel" role="status">Loading ticket...</div>
+    }
+
+    @case ('error') {
+      <h1 id="page-title">Ticket Details</h1>
+      <div class="state-panel error-panel" role="alert">
+        <p>{{ view.message }}</p>
+        @if (view.retryable) {
+          <button type="button" class="secondary-button" (click)="reload()">Retry</button>
+        }
+      </div>
+    }
+
+    @case ('ready') {
+      <header class="page-header">
+        <div>
+          <p class="ticket-number">{{ view.ticket.ticketNumber }}</p>
+          <h1 id="page-title">{{ view.ticket.title }}</h1>
+        </div>
+        <button type="button" class="secondary-button" (click)="reload()"
+          [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+          Refresh Ticket
+        </button>
+      </header>
+
+      @if (save.kind === 'conflict') {
+        <div class="notice conflict-panel" role="alert">
+          <strong>Update conflict</strong>
+          <p>{{ save.message }}</p>
+          <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+        </div>
+      } @else if (save.kind === 'error') {
+        <div class="notice error-panel" role="alert">{{ save.message }}</div>
+      } @else if (save.kind === 'saved') {
+        <div class="notice success-panel" role="status">Ticket updated successfully.</div>
+      } @else if (save.kind === 'unchanged') {
+        <div class="notice" role="status">No changes to save.</div>
+      }
+
+      <section class="detail-panel" aria-labelledby="metadata-title">
+        <h2 id="metadata-title">Ticket information</h2>
+        <dl class="metadata">
+          <div>
+            <dt>Status</dt>
+            <dd><span class="badge" [attr.data-status]="view.ticket.status">{{ view.ticket.status }}</span></dd>
+          </div>
+          <div>
+            <dt>Priority</dt>
+            <dd><span class="badge" [attr.data-priority]="view.ticket.priorityName">{{ view.ticket.priorityName }}</span></dd>
+          </div>
+          <div><dt>Category</dt><dd>{{ view.ticket.categoryName }}</dd></div>
+          <div><dt>Created by</dt><dd>{{ view.ticket.createdByName }}</dd></div>
+          <div><dt>Assigned to</dt><dd>{{ view.ticket.assignedToName ?? 'Unassigned' }}</dd></div>
+          <div><dt>Ticket ID</dt><dd>{{ view.ticket.id }}</dd></div>
+          <div>
+            <dt>Created at</dt>
+            <dd><time [attr.datetime]="view.ticket.createdAt">{{ view.ticket.createdAt | date:'dd MMM yyyy, HH:mm' }}</time></dd>
+          </div>
+          <div>
+            <dt>Updated at</dt>
+            <dd><time [attr.datetime]="view.ticket.updatedAt">{{ view.ticket.updatedAt | date:'dd MMM yyyy, HH:mm' }}</time></dd>
+          </div>
+        </dl>
+        <div class="description-block">
+          <h3>Description</h3>
+          <p>{{ view.ticket.description }}</p>
+        </div>
+      </section>
+
+      @if (view.permissions.classification) {
+        @if (view.lookups; as lookups) {
+          <section class="detail-panel" aria-labelledby="edit-title">
+            <h2 id="edit-title">Update Ticket</h2>
+            <form [formGroup]="form" (ngSubmit)="submit()"
+              [attr.aria-busy]="save.kind === 'saving'" novalidate>
+              <fieldset [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+                @if (view.permissions.content) {
+                  <div class="form-field">
+                    <label for="edit-title-input">Title *</label>
+                    <input id="edit-title-input" type="text" formControlName="title"
+                      maxlength="200" required aria-describedby="edit-title-error"
+                      [attr.aria-invalid]="form.controls.title.touched && form.controls.title.invalid">
+                    <div id="edit-title-error">
+                      @if (form.controls.title.touched && form.controls.title.invalid) {
+                        <p class="field-error">Enter a valid title of up to 200 characters.</p>
+                      }
+                    </div>
+                  </div>
+                  <div class="form-field">
+                    <label for="edit-description">Description *</label>
+                    <textarea id="edit-description" formControlName="description" rows="6"
+                      maxlength="4000" required aria-describedby="edit-description-error"
+                      [attr.aria-invalid]="form.controls.description.touched && form.controls.description.invalid"></textarea>
+                    <div id="edit-description-error">
+                      @if (form.controls.description.touched && form.controls.description.invalid) {
+                        <p class="field-error">Enter a valid description of up to 4,000 characters.</p>
+                      }
+                    </div>
+                  </div>
+                }
+
+                <div class="form-row">
+                  <div class="form-field">
+                    <label for="edit-category">Category *</label>
+                    <select id="edit-category" formControlName="categoryId" required
+                      aria-describedby="edit-category-error"
+                      [attr.aria-invalid]="form.controls.categoryId.touched && form.controls.categoryId.invalid">
+                      @if (!hasOption(lookups.categories, view.ticket.categoryId)) {
+                        <option [ngValue]="view.ticket.categoryId">{{ view.ticket.categoryName }} (current)</option>
+                      }
+                      @for (category of lookups.categories; track category.id) {
+                        <option [ngValue]="category.id">{{ category.name }}</option>
+                      }
+                    </select>
+                    <div id="edit-category-error">
+                      @if (form.controls.categoryId.touched && form.controls.categoryId.invalid) {
+                        <p class="field-error">Select a category.</p>
+                      }
+                    </div>
+                  </div>
+                  <div class="form-field">
+                    <label for="edit-priority">Priority *</label>
+                    <select id="edit-priority" formControlName="priorityId" required
+                      aria-describedby="edit-priority-error"
+                      [attr.aria-invalid]="form.controls.priorityId.touched && form.controls.priorityId.invalid">
+                      @if (!hasOption(lookups.priorities, view.ticket.priorityId)) {
+                        <option [ngValue]="view.ticket.priorityId">{{ view.ticket.priorityName }} (current)</option>
+                      }
+                      @for (priority of lookups.priorities; track priority.id) {
+                        <option [ngValue]="priority.id">{{ priority.name }}</option>
+                      }
+                    </select>
+                    <div id="edit-priority-error">
+                      @if (form.controls.priorityId.touched && form.controls.priorityId.invalid) {
+                        <p class="field-error">Select a priority.</p>
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                @if (view.permissions.workflow) {
+                  <div class="form-row">
+                    <div class="form-field">
+                      <label for="edit-status">Status</label>
+                      <select id="edit-status" formControlName="status">
+                        @for (status of statuses; track status) {
+                          <option [ngValue]="status">{{ status }}</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="form-field">
+                      <label for="edit-assignee">Assigned to</label>
+                      <select id="edit-assignee" formControlName="assignedToId">
+                        <option [ngValue]="null" [disabled]="view.ticket.assignedToId !== null">Unassigned</option>
+                        @if (view.ticket.assignedToId !== null && !hasOption(view.assignees, view.ticket.assignedToId)) {
+                          <option [ngValue]="view.ticket.assignedToId">{{ view.ticket.assignedToName ?? 'Current assignee' }} (current)</option>
+                        }
+                        @for (assignee of view.assignees; track assignee.id) {
+                          <option [ngValue]="assignee.id">{{ assignee.name }}</option>
+                        }
+                      </select>
+                      @if (view.ticket.assignedToId !== null) {
+                        <p class="field-hint">You can reassign this ticket. Unassignment is not supported.</p>
+                      }
+                    </div>
+                  </div>
+                }
+
+                <div class="form-actions">
+                  <button type="submit" class="primary-button"
+                    [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+                    {{ save.kind === 'saving' ? 'Saving...' : 'Save Changes' }}
+                  </button>
+                </div>
+              </fieldset>
+            </form>
+          </section>
+        } @else {
+          <div class="notice error-panel" role="alert">
+            <p>{{ view.optionsError }}</p>
+            <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+          </div>
+        }
+      } @else {
+        <div class="notice read-only-notice" role="status">
+          This ticket is read-only. Customers can edit only tickets in the New state.
+        </div>
+      }
+    }
+  }
+</section>
