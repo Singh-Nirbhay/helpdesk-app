@@ -13,23 +13,37 @@ using System.Text;
 using HelpDesk.Api.Data.Seed;
 using System.Text.Json.Serialization;
 using HelpDesk.Api.Middleware;
+using FluentValidation;
+using HelpDesk.Api.Validators;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddProblemDetails();
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = context =>
+    {
+        context.ProblemDetails.Extensions["traceId"] =
+            context.HttpContext.TraceIdentifier;
+    };
+});
 
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
+builder.Services.AddValidatorsFromAssemblyContaining<Program>();
+
 // Add services to the container.
 
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
-    {
-        options.JsonSerializerOptions.Converters.Add(
-            new JsonStringEnumConverter<TicketStatus>(
-                namingPolicy: null,
-                allowIntegerValues: false));
-    });
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<ValidationFilter>();
+})
+.AddJsonOptions(options =>
+{
+    options.JsonSerializerOptions.Converters.Add(
+        new JsonStringEnumConverter<TicketStatus>(
+            namingPolicy: null,
+            allowIntegerValues: false));
+});
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
@@ -90,7 +104,8 @@ builder.Services
         var jwt = jwtOptions.Value;
 
         options.MapInboundClaims = true;
-        options.IncludeErrorDetails = false;
+        options.IncludeErrorDetails =
+                               builder.Environment.IsDevelopment();
         options.SaveToken = false;
 
         options.TokenValidationParameters =
@@ -145,6 +160,7 @@ builder.Services.AddOptions<JwtOptions>()
 var app = builder.Build();
 
 app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using Microsoft.AspNetCore.Diagnostics;
+﻿using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HelpDesk.Api.Middleware;
@@ -22,8 +21,7 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         Exception exception,
         CancellationToken cancellationToken)
     {
-        var traceId = Activity.Current?.Id
-            ?? httpContext.TraceIdentifier;
+        var traceId = httpContext.TraceIdentifier;
 
         if (IsClientCancellation(httpContext, exception))
         {

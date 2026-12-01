@@ -604,4 +604,85 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             Assert.False(string.IsNullOrWhiteSpace(user.Name));
         });
     }
+
+    [Fact]
+    public async Task Noncanonical_row_version_returns_validation_problem_details()
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+
+        var ticket = await CreateTicketAsync(customer);
+
+        using var response = await customer.PatchAsJsonAsync(
+            $"{Tickets}/{ticket.Id}",
+            new
+            {
+                title = "Updated title",
+                rowVersion = "AAAAAAAAAAB="
+            });
+
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            response.StatusCode);
+
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            400,
+            problem.GetProperty("status").GetInt32());
+
+        Assert.False(string.IsNullOrWhiteSpace(
+            problem.GetProperty("traceId").GetString()));
+
+        var errors = problem.GetProperty("errors");
+
+        Assert.True(errors.TryGetProperty(
+            "rowVersion", out var versionErrors));
+
+        Assert.True(versionErrors.GetArrayLength() > 0);
+
+        Assert.Equal(
+            ticket,
+            await ReadTicketAsync(customer, ticket.Id));
+    }
+
+    [Fact]
+    public async Task Anonymous_request_returns_unauthorized_problem_details()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        client.DefaultRequestHeaders.Accept.ParseAdd(
+            "application/problem+json");
+
+        using var response = await client.GetAsync(Tickets);
+
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            response.StatusCode);
+
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            401,
+            problem.GetProperty("status").GetInt32());
+
+        Assert.False(string.IsNullOrWhiteSpace(
+            problem.GetProperty("traceId").GetString()));
+
+        Assert.True(
+            response.Headers.Contains("WWW-Authenticate"));
+    }
 }
