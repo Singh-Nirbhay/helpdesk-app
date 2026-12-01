@@ -172,8 +172,10 @@ public sealed class TicketsController : ControllerBase
                     statusCode: StatusCodes.Status400BadRequest,
                     detail: result.Error),
 
-            TicketResultStatus.Forbidden =>
-                Forbid(),
+            TicketResultStatus.Forbidden => Problem(
+                    statusCode: StatusCodes.Status403Forbidden,
+                    title: "Forbidden",
+                    detail: result.Error),
 
             TicketResultStatus.NotFound =>
                 Problem(

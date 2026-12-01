@@ -237,9 +237,19 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.True(updated.UpdatedAt >= ticket.UpdatedAt);
         Assert.Equal(TicketStatus.New, updated.Status);
 
-        await AssertRejectedUnchangedAsync(customer, updated, new { priorityId = 1, status = "Open" }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(customer, updated, new { assignedToId = _fixture.UserId(Agent) }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(customer, updated, new Dictionary<string, object>(), HttpStatusCode.BadRequest);
+        await AssertRejectedUnchangedAsync(
+            customer,
+            updated,
+            new { priorityId = 1, status = "Open" },
+            HttpStatusCode.Forbidden,
+            "Customers cannot change ticket status or assignment.");
+
+        await AssertRejectedUnchangedAsync(
+            customer,
+            updated,
+            new { assignedToId = _fixture.UserId(Agent) },
+            HttpStatusCode.Forbidden,
+            "Customers cannot change ticket status or assignment."); await AssertRejectedUnchangedAsync(customer, updated, new Dictionary<string, object>(), HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(customer, updated, new { title = "   " }, HttpStatusCode.BadRequest);
 
         var opened = await UpdateTicketAsync(agent, updated, new { status = "Open" });
@@ -255,9 +265,19 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         using var customer = await _fixture.LoginAsync(Customer);
         using var staff = await _fixture.LoginAsync(key);
         var ticket = await CreateTicketAsync(customer);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { title = "Forbidden", priorityId = 4 }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { description = "Forbidden" }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = _fixture.UserId(Customer) }, HttpStatusCode.BadRequest);
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { title = "Forbidden", priorityId = 4 },
+            HttpStatusCode.Forbidden,
+            "Agents and managers cannot change the ticket title or description.");
+
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { description = "Forbidden" },
+            HttpStatusCode.Forbidden,
+            "Agents and managers cannot change the ticket title or description."); await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = _fixture.UserId(Customer) }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = "missing-user" }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(staff, ticket, new { status = "Unknown" }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(staff, ticket, new { categoryId = 2147483647 }, HttpStatusCode.BadRequest);
@@ -462,13 +482,48 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         => await response.Content.ReadFromJsonAsync<TicketDetailDto>(TicketJsonOptions)
             ?? throw new InvalidOperationException("Missing ticket detail.");
 
-    private static async Task AssertRejectedUnchangedAsync(HttpClient client, TicketDetailDto before,
-        object payload, HttpStatusCode expected)
+    private static async Task AssertRejectedUnchangedAsync(
+     HttpClient client,
+     TicketDetailDto before,
+     object payload,
+     HttpStatusCode expected,
+     string? expectedProblemDetail = null)
     {
         using var response = await client.PatchAsJsonAsync(
-            $"{Tickets}/{before.Id}", WithRowVersion(payload, before.RowVersion));
+            $"{Tickets}/{before.Id}",
+            WithRowVersion(payload, before.RowVersion));
+
         Assert.Equal(expected, response.StatusCode);
-        Assert.Equal(before, await ReadTicketAsync(client, before.Id));
+
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            Assert.NotNull(expectedProblemDetail);
+
+            Assert.Equal(
+                "application/problem+json",
+                response.Content.Headers.ContentType?.MediaType);
+
+            using var problem = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync());
+
+            var root = problem.RootElement;
+
+            Assert.Equal(
+                403,
+                root.GetProperty("status").GetInt32());
+
+            Assert.Equal(
+                "Forbidden",
+                root.GetProperty("title").GetString());
+
+            Assert.Equal(
+                expectedProblemDetail,
+                root.GetProperty("detail").GetString());
+        }
+
+        Assert.Equal(
+            before,
+            await ReadTicketAsync(client, before.Id));
     }
 
     private sealed class BeforeFirstSaveInterceptor(Func<CancellationToken, Task> beforeSave) : SaveChangesInterceptor
