@@ -32,11 +32,15 @@ public class AuthController : ControllerBase
 
         if (result.Response is null)
         {
-            return BadRequest(new
+            foreach (var error in result.Errors)
             {
-                message = "Registration failed",
-                errors = result.Errors
-            });
+                ModelState.AddModelError(
+                    "registration", error);
+            }
+
+            return ValidationProblem(
+                title: "Registration failed",
+                statusCode: StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Response);
@@ -47,15 +51,14 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<AuthResponseDto>> Login(
         LoginRequestDto request)
     {
-        var response =
-            await _authService.LoginAsync(request);
+        var response = await _authService.LoginAsync(request);
 
         if (response is null)
         {
-            return Unauthorized(new
-            {
-                message = "Invalid email or password"
-            });
+            return Problem(
+                statusCode: StatusCodes.Status401Unauthorized,
+                title: "Unauthorized",
+                detail: "Invalid email or password.");
         }
 
         return Ok(response);
@@ -63,7 +66,7 @@ public class AuthController : ControllerBase
 
     [HttpGet("me")]
     [Authorize]
-    public ActionResult<CurrentUserDto> Me()
+    public IActionResult Me()
     {
         var id = User.FindFirstValue(
             ClaimTypes.NameIdentifier);
@@ -76,11 +79,17 @@ public class AuthController : ControllerBase
 
         if (id is null || email is null || role is null)
         {
-            return Unauthorized();
+            return Problem(
+                statusCode: StatusCodes.Status401Unauthorized,
+                title: "Unauthorized",
+                detail: "Unable to identify the authenticated user.");
         }
 
-        return Ok(new CurrentUserDto(id, email, role));
-
-        
+        return Ok(new
+        {
+            id,
+            email,
+            role
+        });
     }
 }

@@ -60,6 +60,18 @@ public sealed class GlobalExceptionHandlerTests
 
         Assert.DoesNotContain(
             "Internal database failure", body);
+
+        Assert.False(problem.TryGetProperty(
+    "stackTrace", out _));
+
+        Assert.False(problem.TryGetProperty(
+            "exception", out _));
+
+        Assert.DoesNotContain(
+            nameof(InvalidOperationException), body);
+
+        Assert.DoesNotContain(
+            "Internal database failure", body);
     }
 
     [Fact]

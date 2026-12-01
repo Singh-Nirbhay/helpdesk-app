@@ -30,6 +30,40 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
     };
     private readonly TicketTestFixture _fixture;
 
+    private static async Task<JsonDocument> ReadProblemResponseAsync(
+    HttpResponseMessage response,
+    HttpStatusCode expectedStatus)
+    {
+        Assert.Equal(expectedStatus, response.StatusCode);
+
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        var body = await response.Content.ReadAsStringAsync();
+
+        var document = JsonDocument.Parse(body);
+
+        try
+        {
+            var problem = document.RootElement;
+
+            Assert.Equal(
+                (int)expectedStatus,
+                problem.GetProperty("status").GetInt32());
+
+            Assert.False(string.IsNullOrWhiteSpace(
+                problem.GetProperty("traceId").GetString()));
+
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
     public TicketApiTests(TicketTestFixture fixture) => _fixture = fixture;
 
     [Fact]
@@ -497,6 +531,7 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
 
         if (expected == HttpStatusCode.Forbidden)
         {
+
             Assert.NotNull(expectedProblemDetail);
 
             Assert.Equal(
@@ -684,5 +719,106 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
 
         Assert.True(
             response.Headers.Contains("WWW-Authenticate"));
+    }
+
+    [Fact]
+    public async Task Invalid_creation_returns_camel_case_validation_errors()
+    {
+        using var client = await _fixture.LoginAsync(Customer);
+
+        using var response = await client.PostAsJsonAsync(
+            Tickets,
+            new
+            {
+                title = "",
+                description = "Unable to connect.",
+                categoryId = 0,
+                priorityId = 3
+            });
+
+        using var document = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.BadRequest);
+
+        var errors = document.RootElement.GetProperty("errors");
+
+        Assert.True(errors.TryGetProperty(
+            "title", out var titleErrors));
+
+        Assert.True(errors.TryGetProperty(
+            "categoryId", out var categoryErrors));
+
+        Assert.True(titleErrors.GetArrayLength() > 0);
+        Assert.True(categoryErrors.GetArrayLength() > 0);
+
+        Assert.False(errors.TryGetProperty("Title", out _));
+        Assert.False(errors.TryGetProperty("CategoryId", out _));
+    }
+
+    [Fact]
+    public async Task Invalid_credentials_return_unauthorized_problem_details()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/auth/login",
+            new
+            {
+                email = "nonexistent@example.test",
+                password = "InvalidPassword1!"
+            });
+
+        using var document = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.Unauthorized);
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            "Unauthorized",
+            problem.GetProperty("title").GetString());
+
+        Assert.Equal(
+            "Invalid email or password.",
+            problem.GetProperty("detail").GetString());
+
+        Assert.False(problem.TryGetProperty("message", out _));
+    }
+
+    [Fact]
+    public async Task Registration_failure_returns_validation_problem_details()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/auth/register",
+            new
+            {
+                fullName = "Test Customer",
+                email = "reserved@helpdesk.local",
+                password = "ValidPassword1!"
+            });
+
+        using var document = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.BadRequest);
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            "Registration failed",
+            problem.GetProperty("title").GetString());
+
+        var errors = problem.GetProperty("errors");
+
+        Assert.True(errors.TryGetProperty(
+            "registration", out var registrationErrors));
+
+        Assert.Contains(
+            registrationErrors.EnumerateArray(),
+            error => error.GetString() ==
+                "Registration could not be completed.");
+
+        Assert.False(problem.TryGetProperty("message", out _));
     }
 }

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using HelpDesk.Api.Data.Seed;
 using System.Text.Json.Serialization;
 using HelpDesk.Api.Middleware;
@@ -24,6 +25,21 @@ builder.Services.AddProblemDetails(options =>
     {
         context.ProblemDetails.Extensions["traceId"] =
             context.HttpContext.TraceIdentifier;
+
+        if (context.ProblemDetails is HttpValidationProblemDetails validationProblem)
+        {
+            validationProblem.Errors = validationProblem.Errors
+                .GroupBy(error =>
+                    JsonNamingPolicy.CamelCase.ConvertName(error.Key),
+                    StringComparer.Ordinal)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group
+                        .SelectMany(error => error.Value)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray(),
+                    StringComparer.Ordinal);
+        }
     };
 });
 
