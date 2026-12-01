@@ -39,7 +39,11 @@ public record UpdateTicketRequestDto(
     TicketStatus? Status = null,
 
     [StringLength(450, MinimumLength = 1)]
-    string? AssignedToId = null
+    string? AssignedToId = null,
+
+    [Required]
+    [StringLength(12, MinimumLength = 12)]
+    string? RowVersion = null
 );
 
 public record TicketListItemDto(
@@ -70,5 +74,6 @@ public record TicketDetailDto(
     int CategoryId,
     int PriorityId,
     string CreatedById,
-    string? AssignedToId
+    string? AssignedToId,
+    string RowVersion
 );

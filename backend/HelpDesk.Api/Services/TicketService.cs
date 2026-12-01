@@ -104,10 +104,10 @@ public sealed class TicketService : ITicketService
     }
 
     public async Task<TicketResult<TicketDetailDto>> UpdateAsync(
-        int id,
-        UpdateTicketRequestDto request,
-        TicketCaller caller,
-        CancellationToken cancellationToken)
+    int id,
+    UpdateTicketRequestDto request,
+    TicketCaller caller,
+    CancellationToken cancellationToken)
     {
         if (!IsSupportedCaller(caller))
         {
@@ -130,6 +130,12 @@ public sealed class TicketService : ITicketService
                 "Customers can only edit tickets in the New state.");
         }
 
+        if (!IsValidRowVersion(request.RowVersion))
+        {
+            return TicketResult<TicketDetailDto>.InvalidInput(
+                "A valid ticket version must be provided.");
+        }
+
         var validationError = await ValidateUpdateRequestAsync(
             request, caller, cancellationToken);
 
@@ -137,6 +143,13 @@ public sealed class TicketService : ITicketService
         {
             return TicketResult<TicketDetailDto>.InvalidInput(
                 validationError);
+        }
+
+        if (HasStaleRowVersion(ticket, request.RowVersion))
+        {
+            return TicketResult<TicketDetailDto>.Conflict(
+                "The ticket has changed since you opened it. "
+                + "Reload it and try again.");
         }
 
         return await SaveTicketUpdateAsync(
@@ -382,6 +395,34 @@ public sealed class TicketService : ITicketService
             && userId == userId.Trim();
     }
 
+    private static bool IsValidRowVersion(string? rowVersion)
+    {
+        if (rowVersion is not { Length: 12 })
+        {
+            return false;
+        }
+
+        Span<byte> buffer = stackalloc byte[8];
+
+        return Convert.TryFromBase64String(
+                   rowVersion, buffer, out int bytesWritten)
+            && bytesWritten == 8
+            && Convert.ToBase64String(buffer) == rowVersion;
+    }
+
+    private static bool HasStaleRowVersion(
+        Ticket ticket,
+        string? rowVersion)
+    {
+        var currentVersion = Convert.ToBase64String(
+            ticket.RowVersion);
+
+        return !string.Equals(
+            currentVersion,
+            rowVersion,
+            StringComparison.Ordinal);
+    }
+
     private Task<bool> ActiveCategoryExistsAsync(
         int categoryId,
         CancellationToken cancellationToken)
@@ -559,23 +600,24 @@ public sealed class TicketService : ITicketService
     );
 
     private static readonly Expression<Func<Ticket, TicketDetailDto>>
-        DetailProjection = ticket => new TicketDetailDto(
-            ticket.Id,
-            ticket.TicketNumber,
-            ticket.Title,
-            ticket.Category.Name,
-            ticket.Priority.Name,
-            ticket.Status,
-            ticket.CreatedBy.FullName,
-            ticket.AssignedTo == null
-                ? null
-                : ticket.AssignedTo.FullName,
-            ticket.CreatedAt,
-            ticket.UpdatedAt,
-            ticket.Description,
-            ticket.CategoryId,
-            ticket.PriorityId,
-            ticket.CreatedById,
-            ticket.AssignedToId
-        );
+    DetailProjection = ticket => new TicketDetailDto(
+        ticket.Id,
+        ticket.TicketNumber,
+        ticket.Title,
+        ticket.Category.Name,
+        ticket.Priority.Name,
+        ticket.Status,
+        ticket.CreatedBy.FullName,
+        ticket.AssignedTo == null
+            ? null
+            : ticket.AssignedTo.FullName,
+        ticket.CreatedAt,
+        ticket.UpdatedAt,
+        ticket.Description,
+        ticket.CategoryId,
+        ticket.PriorityId,
+        ticket.CreatedById,
+        ticket.AssignedToId,
+        Convert.ToBase64String(ticket.RowVersion)
+    );
 }
