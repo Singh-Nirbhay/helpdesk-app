@@ -9,6 +9,15 @@ import {
 } from '@angular/core';
 
 import {
+  isGlobalHttpError,
+  parseApiError
+} from '../../../core/utils/api-error.utils';
+
+import {
+  resolveFormError
+} from '../../../core/utils/form-validation.utils';
+
+import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
   Validators
@@ -144,27 +153,35 @@ export class RegisterComponent {
 
         error: (error: unknown) => {
           this.errorMessage.set(
-            this.getRegistrationError(error)
+            this.getRegisterError(error)
           );
         }
       });
   }
 
-  private getRegistrationError(error: unknown): string {
-    if (error instanceof HttpErrorResponse) {
-      switch (error.status) {
-        case 400:
-        case 409:
-          return 'Registration could not be completed. Please check your details or try signing in.';
-
-        case 0:
-          return 'Unable to connect to the server. Please try again.';
-
-        case 429:
-          return 'Too many attempts. Please try again later.';
-      }
+  private getRegisterError(error: unknown): string | null {
+    if (isGlobalHttpError(error)) {
+      return null;
     }
 
-    return 'Unable to create your account. Please try again.';
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 400:
+        return resolveFormError(
+          this.form,
+          parsed,
+          ['fullName', 'email', 'password']
+        );
+
+      case 429:
+        return 'Too many attempts. Please try again later.';
+
+      case null:
+        return 'Unable to complete registration. Please try again.';
+
+      default:
+        return parsed.message;
+    }
   }
 }

@@ -1,4 +1,4 @@
-@let lookups = lookupState();
+@let lookup = lookupState();
 @let submission = submissionState();
 
 <section class="ticket-create-page" aria-labelledby="page-title">
@@ -25,7 +25,7 @@
 
   } @else {
 
-  @switch (lookups.kind) {
+  @switch (lookup.kind) {
 
   @case ('loading') {
   <div class="state-panel" role="status">
@@ -34,14 +34,29 @@
   }
 
   @case ('error') {
-  <div class="state-panel error-panel" role="alert">
-    <p>{{ lookups.message }}</p>
+  <div class="state-panel error-panel ticket-create-lookup-error" role="alert">
+    <p>{{ lookup.message }}</p>
 
     <button type="button"
             class="secondary-button"
             (click)="retryLookups()">
       Retry
     </button>
+  </div>
+  }
+
+  @case ('unavailable') {
+  <div class="ticket-create-lookup-recovery recovery-panel"
+       role="status">
+
+    <p>Ticket options are not currently loaded.</p>
+
+    <button type="button"
+            class="secondary-button"
+            (click)="retryLookups()">
+      Retry
+    </button>
+
   </div>
   }
 
@@ -54,12 +69,45 @@
         novalidate>
 
     @if (submission.kind === 'error') {
-    <div class="submission-error" role="alert">
+    <div id="ticket-create-form-error"
+         class="submission-error"
+         role="alert">
       {{ submission.message }}
     </div>
     }
 
-    <fieldset [disabled]="isSaving()">
+    @if (submission.kind === 'uncertain') {
+
+    @if (submission.message; as message) {
+    <div id="ticket-create-form-error"
+         class="submission-error"
+         role="alert">
+      {{ message }}
+    </div>
+    }
+
+    <div class="ticket-create-submission-recovery recovery-panel"
+         role="status">
+
+      <p>
+        Check your ticket list to confirm whether this
+        ticket was created before submitting another request.
+      </p>
+
+      <p class="recovery-hint">
+        Opening the ticket list will leave this form
+        and discard the current draft.
+      </p>
+
+      <a routerLink="/tickets"
+         class="secondary-button">
+        Check Tickets
+      </a>
+
+    </div>
+    }
+
+    <fieldset [disabled]="isSubmissionLocked()">
 
       <div class="form-field">
         <label for="title">Title *</label>
@@ -77,9 +125,16 @@
         <div id="title-error">
           @if (form.controls.title.touched
           && form.controls.title.invalid) {
+          @if (form.controls.title.getError('serverError'); as message) {
+          <p id="create-title-server-error"
+             class="field-error">
+            {{ message }}
+          </p>
+          } @else {
           <p class="field-error">
             Enter a valid title of up to 200 characters.
           </p>
+          }
           }
         </div>
       </div>
@@ -101,9 +156,16 @@
         <div id="description-error">
           @if (form.controls.description.touched
           && form.controls.description.invalid) {
+          @if (form.controls.description.getError('serverError'); as message) {
+          <p id="create-description-server-error"
+             class="field-error">
+            {{ message }}
+          </p>
+          } @else {
           <p class="field-error">
             Enter a valid description of up to 4,000 characters.
           </p>
+          }
           }
         </div>
       </div>
@@ -124,7 +186,7 @@
               Select category
             </option>
 
-            @for (category of lookups.data.categories;
+            @for (category of lookup.lookups.categories;
             track category.id) {
             <option [ngValue]="category.id">
               {{ category.name }}
@@ -135,9 +197,16 @@
           <div id="category-error">
             @if (form.controls.categoryId.touched
             && form.controls.categoryId.invalid) {
+            @if (form.controls.categoryId.getError('serverError'); as message) {
+            <p id="create-category-server-error"
+               class="field-error">
+              {{ message }}
+            </p>
+            } @else {
             <p class="field-error">
               Select a category.
             </p>
+            }
             }
           </div>
         </div>
@@ -156,7 +225,7 @@
               Select priority
             </option>
 
-            @for (priority of lookups.data.priorities;
+            @for (priority of lookup.lookups.priorities;
             track priority.id) {
             <option [ngValue]="priority.id">
               {{ priority.name }}
@@ -167,9 +236,16 @@
           <div id="priority-error">
             @if (form.controls.priorityId.touched
             && form.controls.priorityId.invalid) {
+            @if (form.controls.priorityId.getError('serverError'); as message) {
+            <p id="create-priority-server-error"
+               class="field-error">
+              {{ message }}
+            </p>
+            } @else {
             <p class="field-error">
               Select a priority.
             </p>
+            }
             }
           </div>
         </div>
@@ -186,7 +262,7 @@
 
         <button type="submit"
                 class="primary-button"
-                [disabled]="isSaving()">
+                [disabled]="isSubmissionLocked()">
 
           {{ isSaving() ? 'Creating...' : 'Create Ticket' }}
 

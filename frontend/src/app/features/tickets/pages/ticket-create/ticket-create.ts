@@ -1,15 +1,11 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  computed,
   DestroyRef,
+  computed,
   inject,
   signal
 } from '@angular/core';
-
-
-
-import { HttpErrorResponse } from '@angular/common/http';
 
 import {
   FormControl,
@@ -25,20 +21,31 @@ import { TicketService } from '../../services/ticket.service';
 
 import type {
   CreateTicketRequestDto,
-  LookupsResponseDto
+  LookupsResponseDto,
+  TicketDetailDto
 } from '../../models/ticket.models';
+
+import {
+  isGlobalHttpError,
+  parseApiError
+} from '../../../../core/utils/api-error.utils';
+
+import {
+  resolveFormError
+} from '../../../../core/utils/form-validation.utils';
 
 type LookupState =
   | { kind: 'loading' }
-  | { kind: 'ready'; data: LookupsResponseDto }
-  | { kind: 'error'; message: string };
+  | { kind: 'ready'; lookups: LookupsResponseDto }
+  | { kind: 'error'; message: string }
+  | { kind: 'unavailable' };
 
 type SubmissionState =
   | { kind: 'idle' }
   | { kind: 'saving' }
   | { kind: 'error'; message: string }
   | { kind: 'created'; ticketId: number }
-  | { kind: 'uncertain' };
+  | { kind: 'uncertain'; message: string | null };
 
 @Component({
   selector: 'app-ticket-create',
@@ -49,24 +56,21 @@ type SubmissionState =
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class TicketCreate {
-
   private readonly ticketService = inject(TicketService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
-  protected readonly lookupState = signal<LookupState>({
-    kind: 'loading'
-  });
+  protected readonly lookupState =
+    signal<LookupState>({ kind: 'loading' });
 
-  protected readonly submissionState = signal<SubmissionState>({
-    kind: 'idle'
-  });
+  protected readonly submissionState =
+    signal<SubmissionState>({ kind: 'idle' });
 
   protected readonly isSaving = computed(() =>
     this.submissionState().kind === 'saving'
   );
 
-  private readonly isSubmissionLocked = computed(() => {
+  protected readonly isSubmissionLocked = computed(() => {
     const kind = this.submissionState().kind;
 
     return kind === 'saving'
@@ -93,15 +97,19 @@ export class TicketCreate {
       ]
     }),
 
-    categoryId: new FormControl<number | null>(null, [
-      Validators.required,
-      Validators.min(1)
-    ]),
+    categoryId: new FormControl<number | null>(null, {
+      validators: [
+        Validators.required,
+        Validators.min(1)
+      ]
+    }),
 
-    priorityId: new FormControl<number | null>(null, [
-      Validators.required,
-      Validators.min(1)
-    ])
+    priorityId: new FormControl<number | null>(null, {
+      validators: [
+        Validators.required,
+        Validators.min(1)
+      ]
+    })
   });
 
   constructor() {
@@ -109,27 +117,27 @@ export class TicketCreate {
   }
 
   protected retryLookups(): void {
-    if (this.lookupState().kind === 'error') {
+    const kind = this.lookupState().kind;
+
+    if (kind === 'error' || kind === 'unavailable') {
       this.loadLookups();
     }
   }
 
   protected submit(): void {
-    if (
-      this.isSubmissionLocked() ||
-      this.lookupState().kind !== 'ready'
-    ) {
+    if (!this.canSubmit()) {
       return;
     }
 
     this.submissionState.set({ kind: 'idle' });
+
     this.form.markAllAsTouched();
 
-    if (this.form.invalid) {
+    if (!this.form.valid) {
       return;
     }
 
-    const payload = this.buildCreatePayload();
+    const payload = this.buildCreateRequest();
 
     if (payload === null) {
       return;
@@ -138,29 +146,64 @@ export class TicketCreate {
     this.createTicket(payload);
   }
 
+  private canSubmit(): boolean {
+    return this.lookupState().kind === 'ready'
+      && !this.isSubmissionLocked();
+  }
+
   private loadLookups(): void {
     this.lookupState.set({ kind: 'loading' });
 
     this.ticketService.getLookups()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: data => {
+        next: lookups => {
           this.lookupState.set({
             kind: 'ready',
-            data
+            lookups
           });
         },
 
-        error: () => {
-          this.lookupState.set({
-            kind: 'error',
-            message: 'Unable to load categories and priorities. Please try again.'
-          });
+        error: (error: unknown) => {
+          this.lookupState.set(
+            this.getLookupFailure(error)
+          );
         }
       });
   }
 
-  private buildCreatePayload(): CreateTicketRequestDto | null {
+  private getLookupFailure(error: unknown): LookupState {
+    if (isGlobalHttpError(error)) {
+      return { kind: 'unavailable' };
+    }
+
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 401:
+        return { kind: 'unavailable' };
+
+      case 403:
+        return {
+          kind: 'error',
+          message: 'You do not have permission to load ticket options.'
+        };
+
+      case null:
+        return {
+          kind: 'error',
+          message: 'Unable to load ticket options. Please try again.'
+        };
+
+      default:
+        return {
+          kind: 'error',
+          message: parsed.message
+        };
+    }
+  }
+
+  private buildCreateRequest(): CreateTicketRequestDto | null {
     const {
       title,
       description,
@@ -180,65 +223,103 @@ export class TicketCreate {
     };
   }
 
-  private createTicket(
-    payload: CreateTicketRequestDto
-  ): void {
+  private createTicket(payload: CreateTicketRequestDto): void {
     this.submissionState.set({ kind: 'saving' });
 
     this.ticketService.create(payload)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ticket => {
-          this.submissionState.set({
-            kind: 'created',
-            ticketId: ticket.id
-          });
-
-          void this.navigateToCreatedTicket(ticket.id);
+          this.handleCreatedTicket(ticket);
         },
 
         error: (error: unknown) => {
-          this.submissionState.set({
-            kind: 'error',
-            message: this.getSubmissionErrorMessage(error)
-          });
+          this.submissionState.set(
+            this.getSubmissionFailure(error)
+          );
         }
       });
   }
 
-  private async navigateToCreatedTicket(
-    ticketId: number
-  ): Promise<void> {
-    try {
-      await this.router.navigate(
-        ['/tickets', ticketId],
-        { replaceUrl: true }
-      );
-    } catch {
-      // The success state provides a fallback ticket link.
-      // Do not turn a successful creation into a failed submission.
+  private handleCreatedTicket(ticket: TicketDetailDto): void {
+    if (!Number.isInteger(ticket?.id) || ticket.id <= 0) {
+      this.submissionState.set({
+        kind: 'uncertain',
+        message: 'The server returned an unexpected creation response.'
+      });
+
+      return;
     }
+
+    this.submissionState.set({
+      kind: 'created',
+      ticketId: ticket.id
+    });
+
+    // Keep the confirmed-created state even if navigation fails.
+    void this.router.navigate(
+      ['/tickets', ticket.id],
+      { replaceUrl: true }
+    ).catch(() => false);
   }
 
-  private getSubmissionErrorMessage(
+  private getSubmissionFailure(
     error: unknown
-  ): string {
-    if (error instanceof HttpErrorResponse) {
-      switch (error.status) {
-        case 400:
-          return 'The ticket details are invalid. Check your fields, category and priority.';
-
-        case 401:
-          return 'Your session has expired. Please sign in again.';
-
-        case 403:
-          return 'You do not have permission to create tickets.';
-
-        case 0:
-          return 'The connection was interrupted. Check your ticket list before submitting again.';
-      }
+  ): SubmissionState {
+    if (isGlobalHttpError(error)) {
+      return {
+        kind: 'uncertain',
+        message: null
+      };
     }
 
-    return 'Creation could not be confirmed. Check your ticket list before trying again.';
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 400:
+        return this.getValidationFailure(parsed);
+
+      case 401:
+        return { kind: 'idle' };
+
+      case 403:
+        return {
+          kind: 'error',
+          message: 'You do not have permission to create tickets.'
+        };
+    }
+
+    if (this.isUncertainOutcome(parsed.status)) {
+      return {
+        kind: 'uncertain',
+        message: 'Ticket creation could not be confirmed.'
+      };
+    }
+
+    return {
+      kind: 'error',
+      message: parsed.message
+    };
+  }
+
+  private getValidationFailure(
+    error: ReturnType<typeof parseApiError>
+  ): SubmissionState {
+    const message = resolveFormError(
+      this.form,
+      error,
+      ['title', 'description', 'categoryId', 'priorityId']
+    );
+
+    return message === null
+      ? { kind: 'idle' }
+      : { kind: 'error', message };
+  }
+
+  private isUncertainOutcome(status: number | null): boolean {
+    return status === null
+      || status === 408
+      || status < 400
+      || status >= 500;
   }
 }

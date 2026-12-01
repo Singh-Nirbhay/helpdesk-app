@@ -42,8 +42,23 @@
   </div>
   }
 
+  @case ('unavailable') {
+  <div class="ticket-list-recovery"
+       role="status">
+
+    <p>Ticket data is not currently loaded.</p>
+
+    <button type="button"
+            class="secondary-button"
+            (click)="reload()">
+      Retry
+    </button>
+
+  </div>
+  }
+
   @case ('error') {
-  <div class="state-panel error-panel" role="alert">
+  <div class="state-panel error-panel ticket-list-local-error" role="alert">
     <h2>Unable to load tickets</h2>
     <p>{{ view.message }}</p>
 

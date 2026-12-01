@@ -9,6 +9,8 @@ import { provideRouter, Router } from '@angular/router';
 
 import { Subject } from 'rxjs';
 
+import { throwError } from 'rxjs';
+
 import {
   afterEach,
   beforeEach,
@@ -273,7 +275,14 @@ describe('RegisterComponent', () => {
         status: 400,
         statusText: 'Bad Request',
         error: {
-          message: 'Registration failed'
+          title: 'Registration failed',
+          status: 400,
+          errors: {
+            registration: [
+              'Registration could not be completed.'
+            ]
+          },
+          traceId: 'trace-registration-400'
         }
       })
     );

@@ -5,8 +5,12 @@ import {
   inject
 } from '@angular/core';
 
+import {
+  isGlobalHttpError,
+  parseApiError
+} from '../../../../core/utils/api-error.utils';
+
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 
@@ -26,11 +30,15 @@ import { canCreateTicket } from '../../ticket.permissions';
 
 import type { TicketListItemDto } from '../../models/ticket.models';
 
+type TicketListFailureState =
+  | { kind: 'unavailable' }
+  | { kind: 'error'; message: string };
+
 type TicketListState =
   | { kind: 'loading' }
   | { kind: 'empty' }
-  | { kind: 'error'; message: string }
-  | { kind: 'success'; tickets: TicketListItemDto[] };
+  | { kind: 'success'; tickets: TicketListItemDto[] }
+  | TicketListFailureState;
 
 @Component({
   selector: 'app-ticket-list',
@@ -51,6 +59,8 @@ export class TicketList {
     canCreateTicket(this.authService.userRole())
   );
 
+
+
   protected readonly state = toSignal(
     this.reloadRequests.pipe(
       startWith(void 0),
@@ -68,10 +78,7 @@ export class TicketList {
       map(tickets => this.toListState(tickets)),
 
       catchError((error: unknown) =>
-        of<TicketListState>({
-          kind: 'error',
-          message: this.getErrorMessage(error)
-        })
+        of(this.getLoadFailure(error))
       ),
 
       startWith({ kind: 'loading' } as const)
@@ -86,20 +93,48 @@ export class TicketList {
       : { kind: 'success', tickets };
   }
 
-  private getErrorMessage(error: unknown): string {
-    if (error instanceof HttpErrorResponse) {
-      switch (error.status) {
-        case 0:
-          return 'Unable to connect to the server. Please check your connection.';
-
-        case 401:
-          return 'Your session has expired. Please sign in again.';
-
-        case 403:
-          return 'You do not have permission to view tickets.';
-      }
+  private getLoadFailure(
+    error: unknown
+  ): TicketListFailureState {
+    if (isGlobalHttpError(error)) {
+      return { kind: 'unavailable' };
     }
 
-    return 'Unable to load tickets. Please try again.';
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 401:
+        return { kind: 'unavailable' };
+
+      case 403:
+        return {
+          kind: 'error',
+          message: 'You do not have permission to view tickets.'
+        };
+
+      case 404:
+        return {
+          kind: 'error',
+          message: 'The ticket list is unavailable.'
+        };
+
+      case 409:
+        return {
+          kind: 'error',
+          message: 'Unable to retrieve the current ticket list. Refresh and try again.'
+        };
+
+      case null:
+        return {
+          kind: 'error',
+          message: 'Unable to load tickets. Please try again.'
+        };
+
+      default:
+        return {
+          kind: 'error',
+          message: parsed.message
+        };
+    }
   }
 }
