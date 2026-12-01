@@ -1,19 +1,14 @@
 import {
   HttpErrorResponse,
-  HttpInterceptorFn
+  type HttpInterceptorFn
 } from '@angular/common/http';
-
-import { getApiPath } from '../utils/api-url.utils';
 
 import { inject } from '@angular/core';
 import { isActive, Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 
 import { AuthService } from '../services/auth.service';
-import { environment } from '../../../environments/environment';
-
-
-
+import { getApiPath } from '../utils/api-url.utils';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const apiPath = getApiPath(req.url);
