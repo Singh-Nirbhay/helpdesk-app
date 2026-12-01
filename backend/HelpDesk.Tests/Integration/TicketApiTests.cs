@@ -721,8 +721,12 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             response.Headers.Contains("WWW-Authenticate"));
     }
 
-    [Fact]
-    public async Task Invalid_creation_returns_camel_case_validation_errors()
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task Invalid_creation_returns_fluent_validation_errors(
+       string? title)
     {
         using var client = await _fixture.LoginAsync(Customer);
 
@@ -730,7 +734,7 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             Tickets,
             new
             {
-                title = "",
+                title,
                 description = "Unable to connect.",
                 categoryId = 0,
                 priorityId = 3
@@ -742,14 +746,13 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
 
         var errors = document.RootElement.GetProperty("errors");
 
-        Assert.True(errors.TryGetProperty(
-            "title", out var titleErrors));
+        Assert.Contains(
+            errors.GetProperty("title").EnumerateArray(),
+            error => error.GetString() == "Title is required.");
 
-        Assert.True(errors.TryGetProperty(
-            "categoryId", out var categoryErrors));
-
-        Assert.True(titleErrors.GetArrayLength() > 0);
-        Assert.True(categoryErrors.GetArrayLength() > 0);
+        Assert.Contains(
+            errors.GetProperty("categoryId").EnumerateArray(),
+            error => error.GetString() == "Select a valid category.");
 
         Assert.False(errors.TryGetProperty("Title", out _));
         Assert.False(errors.TryGetProperty("CategoryId", out _));

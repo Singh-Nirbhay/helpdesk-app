@@ -51,6 +51,9 @@ builder.Services.AddValidatorsFromAssemblyContaining<Program>();
 
 builder.Services.AddControllers(options =>
 {
+
+    options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes
+        = true;
     options.Filters.Add<ValidationFilter>();
 })
 .AddJsonOptions(options =>

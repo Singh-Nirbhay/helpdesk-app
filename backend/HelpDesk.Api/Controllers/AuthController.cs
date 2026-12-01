@@ -66,7 +66,7 @@ public class AuthController : ControllerBase
 
     [HttpGet("me")]
     [Authorize]
-    public IActionResult Me()
+    public ActionResult<CurrentUserDto> Me()
     {
         var id = User.FindFirstValue(
             ClaimTypes.NameIdentifier);
@@ -77,7 +77,9 @@ public class AuthController : ControllerBase
         var role = User.FindFirstValue(
             ClaimTypes.Role);
 
-        if (id is null || email is null || role is null)
+        if (string.IsNullOrWhiteSpace(id)
+            || string.IsNullOrWhiteSpace(email)
+            || string.IsNullOrWhiteSpace(role))
         {
             return Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
@@ -85,11 +87,9 @@ public class AuthController : ControllerBase
                 detail: "Unable to identify the authenticated user.");
         }
 
-        return Ok(new
-        {
+        return Ok(new CurrentUserDto(
             id,
             email,
-            role
-        });
+            role));
     }
 }
