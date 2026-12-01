@@ -124,6 +124,11 @@ builder.Services.AddAuthorization();
 //application service
 builder.Services.AddScoped<ILookupService, LookupService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+
+builder.Services.AddScoped<
+    ITicketNumberGenerator,
+    SqlServerTicketNumberGenerator>();
+
 builder.Services.AddScoped<ITicketService, TicketService>();
 
 //Registering the option pattern

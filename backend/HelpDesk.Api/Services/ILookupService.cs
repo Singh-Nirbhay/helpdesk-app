@@ -6,4 +6,8 @@ public interface ILookupService
 {
     Task<LookupsResponseDto> GetLookupsAsync(
         CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<AssigneeLookupItemDto>>
+    GetAssigneesAsync(
+        CancellationToken cancellationToken);
 }

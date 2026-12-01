@@ -10,10 +10,14 @@ namespace HelpDesk.Api.Services;
 public sealed class TicketService : ITicketService
 {
     private readonly HelpDeskDbContext _context;
+    private readonly ITicketNumberGenerator _ticketNumberGenerator;
 
-    public TicketService(HelpDeskDbContext context)
+    public TicketService(
+        HelpDeskDbContext context,
+        ITicketNumberGenerator ticketNumberGenerator)
     {
         _context = context;
+        _ticketNumberGenerator = ticketNumberGenerator;
     }
 
     public async Task<TicketResult<TicketDetailDto>> CreateAsync(
@@ -443,44 +447,25 @@ public sealed class TicketService : ITicketService
     }
 
     private Task<bool> IsEligibleAssigneeAsync(
-        string assigneeId,
-        CancellationToken cancellationToken)
+    string assigneeId,
+    CancellationToken cancellationToken)
     {
-        var eligibleUsers =
-            from user in _context.Users
-            join membership in _context.UserRoles
-                on user.Id equals membership.UserId
-            join role in _context.Roles
-                on membership.RoleId equals role.Id
-            where user.Id == assigneeId
-                && (role.Name == AppRoles.Agent
-                    || role.Name == AppRoles.Manager
-                    || role.Name == AppRoles.Admin)
-            select user.Id;
-
-        return eligibleUsers.AnyAsync(cancellationToken);
+        return EligibleAssigneeQuery.Create(_context)
+            .AnyAsync(
+                user => user.Id == assigneeId,
+                cancellationToken);
     }
 
-    private async Task<string> GenerateTicketNumberAsync(
-        CancellationToken cancellationToken)
-    {
-        var numbers = await _context.Database
-            .SqlQueryRaw<int>(
-                "SELECT NEXT VALUE FOR [dbo].[TicketNumberSequence] AS [Value]")
-            .ToListAsync(cancellationToken);
 
-        var number = numbers.Single();
 
-        return FormattableString.Invariant($"HD-{number:D4}");
-    }
 
     private async Task<Ticket> InsertTicketAsync(
-        CreateTicketRequestDto request,
-        string currentUserId,
-        CancellationToken cancellationToken)
+    CreateTicketRequestDto request,
+    string currentUserId,
+    CancellationToken cancellationToken)
     {
-        var ticketNumber = await GenerateTicketNumberAsync(
-            cancellationToken);
+        var ticketNumber = await _ticketNumberGenerator
+            .GenerateAsync(cancellationToken);
 
         var ticket = BuildNewTicket(
             request,

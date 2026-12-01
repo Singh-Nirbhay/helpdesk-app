@@ -135,7 +135,9 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         using var client = await _fixture.LoginAsync(Customer);
         var ticket = await CreateTicketAsync(client);
         await using var db = _fixture.CreateDbContext();
-        var service = new TicketService(db);
+        var service = new TicketService(
+    db,
+    new SqlServerTicketNumberGenerator(db));
         var request = new CreateTicketRequestDto("Valid title", "Valid description", 2, 3);
         foreach (var key in new[] { Agent, Manager })
         {
@@ -321,14 +323,18 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             .Where(t => t.Id == ticket.Id).Select(t => t.RowVersion).SingleAsync();
         var interceptor = new BeforeFirstSaveInterceptor(async cancellationToken =>
         {
-            var agentService = new TicketService(agentDb);
+            var agentService = new TicketService(
+                     agentDb,
+                    new SqlServerTicketNumberGenerator(agentDb));
             var result = await agentService.UpdateAsync(ticket.Id,
                 new UpdateTicketRequestDto(Status: TicketStatus.Open, RowVersion: ticket.RowVersion),
                 new TicketCaller(_fixture.UserId(Agent), AppRoles.Agent), cancellationToken);
             Assert.Equal(TicketResultStatus.Success, result.Status);
         });
         await using var customerDb = _fixture.CreateDbContext(interceptor);
-        var customerService = new TicketService(customerDb);
+        var customerService = new TicketService(
+                 customerDb,
+                 new SqlServerTicketNumberGenerator(customerDb));
 
         var conflict = await customerService.UpdateAsync(ticket.Id,
             new UpdateTicketRequestDto(Title: "Stale customer change", RowVersion: ticket.RowVersion),
@@ -480,5 +486,67 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             }
             return result;
         }
+    }
+
+    [Fact]
+    public async Task Assignee_lookup_requires_authentication()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        using var response = await client.GetAsync(
+            "/api/lookups/assignees");
+
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            response.StatusCode);
+    }
+
+
+    [Theory]
+    [InlineData(Customer, false)]
+    [InlineData(OtherCustomer, false)]
+    [InlineData(Agent, true)]
+    [InlineData(Manager, true)]
+    [InlineData(Admin, true)]
+    public async Task Assignee_lookup_enforces_roles_and_eligibility(
+    string userKey,
+    bool allowed)
+    {
+        using var client = await _fixture.LoginAsync(userKey);
+
+        using var response = await client.GetAsync(
+            "/api/lookups/assignees");
+
+        if (!allowed)
+        {
+            Assert.Equal(
+                HttpStatusCode.Forbidden,
+                response.StatusCode);
+
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var assignees = await response.Content
+            .ReadFromJsonAsync<AssigneeLookupItemDto[]>();
+
+        Assert.NotNull(assignees);
+
+        var ids = assignees.Select(user => user.Id).ToArray();
+
+        Assert.Contains(_fixture.UserId(Agent), ids);
+        Assert.Contains(_fixture.UserId(Manager), ids);
+        Assert.Contains(_fixture.UserId(Admin), ids);
+
+        Assert.DoesNotContain(_fixture.UserId(Customer), ids);
+        Assert.DoesNotContain(_fixture.UserId(OtherCustomer), ids);
+
+        Assert.Equal(ids.Length, ids.Distinct().Count());
+
+        Assert.All(assignees, user =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(user.Name));
+        });
     }
 }
