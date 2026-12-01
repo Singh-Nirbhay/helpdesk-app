@@ -51,6 +51,36 @@
 
   </header>
 
+  @if (notification(); as error) {
+  <section class="global-error-banner"
+           aria-label="Application error">
+
+    <div class="global-error-content"
+         role="alert">
+
+      <p class="global-error-message">
+        {{ error.message }}
+      </p>
+
+      @if (error.traceId) {
+      <p class="global-error-trace">
+        Trace ID:
+        <code>{{ error.traceId }}</code>
+      </p>
+      }
+
+    </div>
+
+    <button type="button"
+            class="notification-dismiss"
+            aria-label="Dismiss error notification"
+            (click)="dismissNotification()">
+      Dismiss
+    </button>
+
+  </section>
+  }
+
   @if (!authService.isAuthenticated()) {
   @if (logoutError(); as message) {
   <div class="shell-error" role="alert">

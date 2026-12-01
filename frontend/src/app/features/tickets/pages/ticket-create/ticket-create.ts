@@ -7,6 +7,8 @@ import {
   signal
 } from '@angular/core';
 
+
+
 import { HttpErrorResponse } from '@angular/common/http';
 
 import {
@@ -35,7 +37,8 @@ type SubmissionState =
   | { kind: 'idle' }
   | { kind: 'saving' }
   | { kind: 'error'; message: string }
-  | { kind: 'created'; ticketId: number };
+  | { kind: 'created'; ticketId: number }
+  | { kind: 'uncertain' };
 
 @Component({
   selector: 'app-ticket-create',
@@ -66,7 +69,9 @@ export class TicketCreate {
   private readonly isSubmissionLocked = computed(() => {
     const kind = this.submissionState().kind;
 
-    return kind === 'saving' || kind === 'created';
+    return kind === 'saving'
+      || kind === 'created'
+      || kind === 'uncertain';
   });
 
   protected readonly form = new FormGroup({

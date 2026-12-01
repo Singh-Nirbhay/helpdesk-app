@@ -66,7 +66,9 @@ type SaveState =
   | { kind: 'saved' }
   | { kind: 'unchanged' }
   | { kind: 'conflict'; message: string }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string }
+  | { kind: 'uncertain' }
+  ;
 
 @Component({
   selector: 'app-ticket-detail',

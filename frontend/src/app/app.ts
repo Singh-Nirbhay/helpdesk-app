@@ -6,6 +6,10 @@ import {
 } from '@angular/core';
 
 import {
+  NotificationService
+} from './core/services/notification.service';
+
+import {
   RouterOutlet,
   RouterLink,
   RouterLinkActive
@@ -29,6 +33,12 @@ export class App {
 
   protected readonly authService = inject(AuthService);
 
+  private readonly notificationService =
+    inject(NotificationService);
+
+  protected readonly notification =
+    this.notificationService.notification;
+
   protected readonly logoutError = signal<string | null>(null);
 
   protected async logout(): Promise<void> {
@@ -49,5 +59,9 @@ export class App {
         'Signed out. Please open the sign-in page.'
       );
     }
+  }
+
+  protected dismissNotification(): void {
+    this.notificationService.dismiss();
   }
 }

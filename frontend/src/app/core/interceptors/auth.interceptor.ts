@@ -3,6 +3,8 @@ import {
   HttpInterceptorFn
 } from '@angular/common/http';
 
+import { getApiPath } from '../utils/api-url.utils';
+
 import { inject } from '@angular/core';
 import { isActive, Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
@@ -10,33 +12,8 @@ import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { environment } from '../../../environments/environment';
 
-const API_URL = new URL(environment.apiUrl);
-const API_PATH = API_URL.pathname.replace(/\/+$/, '');
 
-function getApiPath(url: string): string | null {
-  try {
-    const requestUrl = new URL(url);
 
-    const isApiRequest =
-      requestUrl.origin === API_URL.origin &&
-      (
-        requestUrl.pathname === API_PATH ||
-        requestUrl.pathname.startsWith(`${API_PATH}/`)
-      );
-
-    if (!isApiRequest) {
-      return null;
-    }
-
-    return requestUrl.pathname
-      .slice(API_PATH.length)
-      .replace(/\/+$/, '')
-      .toLowerCase();
-
-  } catch {
-    return null;
-  }
-}
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const apiPath = getApiPath(req.url);
