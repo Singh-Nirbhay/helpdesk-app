@@ -32,6 +32,15 @@ export const routes: Routes = [
     redirectTo: '/dashboard',
     pathMatch: 'full'
   },
+
+  {
+    path: 'tickets',
+    canActivate: [authGuard],
+    canActivateChild: [authGuard],
+    loadChildren: () =>
+      import('./features/tickets/tickets.routes')
+        .then(module => module.TICKET_ROUTES)
+  },
   {
     path: '**',
     redirectTo: '/dashboard'

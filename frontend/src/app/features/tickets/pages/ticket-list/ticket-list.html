@@ -1,0 +1,137 @@
+@let view = state();
+
+<section class="ticket-list-page" aria-labelledby="page-title">
+
+  <header class="page-header">
+    <div>
+      <h1 id="page-title">Tickets</h1>
+      <p>View and manage your support tickets.</p>
+    </div>
+
+    @if (canCreate()) {
+    <a routerLink="/tickets/new" class="primary-button">
+      + New Ticket
+    </a>
+    }
+  </header>
+
+  @switch (view.kind) {
+
+  @case ('loading') {
+  <div class="state-panel" role="status">
+    <span class="loading-spinner" aria-hidden="true"></span>
+    <p>Loading tickets...</p>
+  </div>
+  }
+
+  @case ('empty') {
+  <div class="state-panel" role="status">
+    <h2>No tickets found</h2>
+
+    @if (canCreate()) {
+    <p>Create a ticket to get started.</p>
+    } @else {
+    <p>There are no tickets available to display.</p>
+    }
+
+    <button type="button"
+            class="secondary-button"
+            (click)="reload()">
+      Refresh
+    </button>
+  </div>
+  }
+
+  @case ('error') {
+  <div class="state-panel error-panel" role="alert">
+    <h2>Unable to load tickets</h2>
+    <p>{{ view.message }}</p>
+
+    <button type="button"
+            class="secondary-button"
+            (click)="reload()">
+      Retry
+    </button>
+  </div>
+  }
+
+  @case ('success') {
+  <div class="table-toolbar">
+    <span class="ticket-count">
+      {{ view.tickets.length }}
+      {{ view.tickets.length === 1 ? 'ticket' : 'tickets' }}
+    </span>
+
+    <button type="button"
+            class="secondary-button"
+            (click)="reload()">
+      Refresh
+    </button>
+  </div>
+
+  <div class="table-container"
+       role="region"
+       aria-label="Support tickets"
+       tabindex="0">
+
+    <table class="ticket-table" aria-label="Ticket list">
+      <thead>
+        <tr>
+          <th scope="col">Ticket Number</th>
+          <th scope="col">Title</th>
+          <th scope="col">Category</th>
+          <th scope="col">Priority</th>
+          <th scope="col">Status</th>
+          <th scope="col">Assigned To</th>
+          <th scope="col">Updated At</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        @for (ticket of view.tickets; track ticket.id) {
+        <tr>
+          <td>
+            <a class="ticket-link"
+               [routerLink]="['/tickets', ticket.id]"
+               [attr.aria-label]="'View ticket ' + ticket.ticketNumber">
+              {{ ticket.ticketNumber }}
+            </a>
+          </td>
+
+          <td class="ticket-title">
+            {{ ticket.title }}
+          </td>
+
+          <td>{{ ticket.categoryName }}</td>
+
+          <td>
+            <span class="badge"
+                  [attr.data-priority]="ticket.priorityName">
+              {{ ticket.priorityName }}
+            </span>
+          </td>
+
+          <td>
+            <span class="badge"
+                  [attr.data-status]="ticket.status">
+              {{ ticket.status }}
+            </span>
+          </td>
+
+          <td>
+            {{ ticket.assignedToName ?? 'Unassigned' }}
+          </td>
+
+          <td class="timestamp">
+            <time [attr.datetime]="ticket.updatedAt">
+              {{ ticket.updatedAt | date:'dd MMM yyyy, HH:mm' }}
+            </time>
+          </td>
+        </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  }
+  }
+</section>
