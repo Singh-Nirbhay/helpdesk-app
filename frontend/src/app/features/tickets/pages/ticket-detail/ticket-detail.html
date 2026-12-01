@@ -26,8 +26,10 @@
           <p class="ticket-number">{{ view.ticket.ticketNumber }}</p>
           <h1 id="page-title">{{ view.ticket.title }}</h1>
         </div>
-        <button type="button" class="secondary-button" (click)="reload()"
-          [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+        <button type="button"
+                class="secondary-button"
+                (click)="reload()"
+                [disabled]="save.kind === 'saving'">
           Refresh Ticket
         </button>
       </header>
