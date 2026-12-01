@@ -12,8 +12,13 @@ using System.Security.Claims;
 using System.Text;
 using HelpDesk.Api.Data.Seed;
 using System.Text.Json.Serialization;
+using HelpDesk.Api.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddProblemDetails();
+
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 // Add services to the container.
 
@@ -138,6 +143,8 @@ builder.Services.AddOptions<JwtOptions>()
     .ValidateOnStart();
 
 var app = builder.Build();
+
+app.UseExceptionHandler();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
