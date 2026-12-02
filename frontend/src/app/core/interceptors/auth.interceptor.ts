@@ -28,7 +28,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     apiPath === '/auth/login' ||
     apiPath === '/auth/register';
 
-  const authReq = token
+  const authReq = token && !isAuthEndpoint
     ? req.clone({
       setHeaders: {
         Authorization: `Bearer ${token}`
