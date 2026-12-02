@@ -42,6 +42,7 @@ describe('errorInterceptor', () => {
   let notifications: NotificationService;
 
   beforeEach(() => {
+    sessionStorage.clear();
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -66,12 +67,22 @@ describe('errorInterceptor', () => {
   });
 
   afterEach(() => {
-    httpTesting.verify();
+    try {
+      httpTesting.verify();
+    } finally {
+      try {
+        TestBed.resetTestingModule();
+      } finally {
+        sessionStorage.clear();
+        vi.restoreAllMocks();
+      }
+    }
   });
 
   it.each([500, 502, 503, 599])(
     'publishes a safe global notification for status %i',
     status => {
+      const publish = vi.spyOn(notifications, 'showError');
       const onError = vi.fn();
 
       http.get(ticketsUrl).subscribe({
@@ -90,10 +101,13 @@ describe('errorInterceptor', () => {
         }
       );
 
-      expect(notifications.notification()).toEqual({
+      const expectedNotification = {
         message: 'An unexpected server error occurred. Please try again or contact support.',
         traceId: 'trace-123'
-      });
+      };
+
+      expect(publish).toHaveBeenCalledExactlyOnceWith(expectedNotification);
+      expect(notifications.notification()).toEqual(expectedNotification);
 
       expect(onError).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ status })
@@ -125,6 +139,7 @@ describe('errorInterceptor', () => {
   });
 
   it('publishes a notification for a network failure', () => {
+    const publish = vi.spyOn(notifications, 'showError');
     const onError = vi.fn();
 
     http.get(ticketsUrl).subscribe({
@@ -135,10 +150,13 @@ describe('errorInterceptor', () => {
       new ProgressEvent('error')
     );
 
-    expect(notifications.notification()).toEqual({
+    const expectedNotification = {
       message: 'Unable to connect to the server. Check your connection and try again.',
       traceId: null
-    });
+    };
+
+    expect(publish).toHaveBeenCalledExactlyOnceWith(expectedNotification);
+    expect(notifications.notification()).toEqual(expectedNotification);
 
     expect(onError).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ status: 0 })
@@ -148,6 +166,7 @@ describe('errorInterceptor', () => {
   it.each([400, 401, 403, 404, 409, 422, 429])(
     'remains silent for status %i',
     status => {
+      const publish = vi.spyOn(notifications, 'showError');
       const onError = vi.fn();
 
       http.get(ticketsUrl).subscribe({
@@ -165,6 +184,7 @@ describe('errorInterceptor', () => {
         }
       );
 
+      expect(publish).not.toHaveBeenCalled();
       expect(notifications.notification()).toBeNull();
 
       expect(onError).toHaveBeenCalledExactlyOnceWith(
@@ -358,6 +378,7 @@ describe('authInterceptor and errorInterceptor integration', () => {
   const logout = vi.fn().mockResolvedValue(true);
 
   beforeEach(() => {
+    sessionStorage.clear();
     logout.mockClear();
 
     TestBed.configureTestingModule({
@@ -396,7 +417,16 @@ describe('authInterceptor and errorInterceptor integration', () => {
   });
 
   afterEach(() => {
-    httpTesting.verify();
+    try {
+      httpTesting.verify();
+    } finally {
+      try {
+        TestBed.resetTestingModule();
+      } finally {
+        sessionStorage.clear();
+        vi.restoreAllMocks();
+      }
+    }
   });
 
   it('delegates protected-request 401 handling to authInterceptor', () => {
@@ -432,11 +462,17 @@ describe('authInterceptor and errorInterceptor integration', () => {
         error: onError
       });
 
-      httpTesting.expectOne(url).flush(
+      const request = httpTesting.expectOne({
+        method: 'POST',
+        url
+      });
+
+      request.flush(
         { detail: 'Invalid credentials.' },
         { status: 401, statusText: 'Unauthorized' }
       );
 
+      expect(request.request.headers.has('Authorization')).toBe(false);
       expect(logout).not.toHaveBeenCalled();
       expect(notifications.notification()).toBeNull();
       expect(onError).toHaveBeenCalledOnce();
