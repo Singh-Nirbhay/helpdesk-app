@@ -44,9 +44,12 @@ describe('errorInterceptor', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
+        provideRouter([]),
+
         provideHttpClient(
           withInterceptors([errorInterceptor])
         ),
+
         provideHttpClientTesting()
       ]
     });

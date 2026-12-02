@@ -7,14 +7,35 @@ import {
   it
 } from 'vitest';
 
+import {
+  NavigationEnd,
+  NavigationStart,
+  Router,
+  type Event as RouterEvent
+} from '@angular/router';
+
+import { Subject } from 'rxjs';
+
 import { NotificationService } from './notification.service';
 
 describe('NotificationService', () => {
 
   let service: NotificationService;
+  let routerEvents: Subject<RouterEvent>;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({});
+    routerEvents = new Subject<RouterEvent>();
+
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: Router,
+          useValue: {
+            events: routerEvents.asObservable()
+          }
+        }
+      ]
+    });
 
     service = TestBed.inject(NotificationService);
   });
@@ -100,4 +121,38 @@ describe('NotificationService', () => {
 
     expect(service.notification()).toBeNull();
   });
+
+  it('clears the active notification when navigation starts', () => {
+    service.showError({
+      message: 'Previous page error.',
+      traceId: 'trace-previous'
+    });
+
+    routerEvents.next(
+      new NavigationStart(1, '/tickets')
+    );
+
+    expect(service.notification()).toBeNull();
+  });
+
+  it('does not clear a new notification on navigation end', () => {
+    routerEvents.next(
+      new NavigationStart(1, '/tickets')
+    );
+
+    service.showError({
+      message: 'Current page error.',
+      traceId: 'trace-current'
+    });
+
+    routerEvents.next(
+      new NavigationEnd(1, '/tickets', '/tickets')
+    );
+
+    expect(service.notification()).toEqual({
+      message: 'Current page error.',
+      traceId: 'trace-current'
+    });
+  });
+
 });

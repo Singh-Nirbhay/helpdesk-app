@@ -1,4 +1,19 @@
-import { Injectable, signal } from '@angular/core';
+import {
+  Injectable,
+  inject,
+  signal
+} from '@angular/core';
+
+import {
+  NavigationStart,
+  Router
+} from '@angular/router';
+
+import {
+  takeUntilDestroyed
+} from '@angular/core/rxjs-interop';
+
+import { filter } from 'rxjs';
 
 import type {
   ErrorNotification
@@ -9,11 +24,22 @@ import type {
 })
 export class NotificationService {
 
+  private readonly router = inject(Router);
+
   private readonly currentNotification =
     signal<ErrorNotification | null>(null);
 
   readonly notification =
     this.currentNotification.asReadonly();
+
+  constructor() {
+    this.router.events.pipe(
+      filter(event => event instanceof NavigationStart),
+      takeUntilDestroyed()
+    ).subscribe(() => {
+      this.dismiss();
+    });
+  }
 
   showError(notification: ErrorNotification): void {
     this.currentNotification.set(
