@@ -71,7 +71,7 @@ describe('DashboardComponent', () => {
     expect(
       getElement().querySelector('[role="status"]')
         ?.textContent
-    ).toContain('Verifying your account information');
+    ).toContain('Loading profile information...');
   });
 
   it('displays the identity returned by the backend', () => {
@@ -91,7 +91,7 @@ describe('DashboardComponent', () => {
     ).toBeNull();
   });
 
-  it('displays an error when the API is unavailable', () => {
+  it('displays a recovery panel without a local alert when the API is unavailable', () => {
     response$.error(
       new HttpErrorResponse({
         status: 0,
@@ -102,16 +102,54 @@ describe('DashboardComponent', () => {
     fixture.detectChanges();
 
     expect(
-      getElement().querySelector('[role="alert"]')
-        ?.textContent
-    ).toContain('Unable to connect to the server.');
+      getElement().querySelector('.dashboard-profile-error')
+    ).toBeNull();
 
     expect(
-      getElement().querySelector('[role="status"]')
+      getElement().querySelector('[role="alert"]')
+    ).toBeNull();
+
+    expect(
+      getElement().querySelector('.dashboard-profile-recovery')
+    ).not.toBeNull();
+
+    expect(
+      getElement().querySelector('.dashboard-profile-recovery button')
+    ).not.toBeNull();
+
+    expect(
+      getElement().querySelector('.dashboard-profile-loading')
     ).toBeNull();
   });
 
-  it('displays an authentication error on HTTP 401', () => {
+  it('displays a local alert without retry on 403 Forbidden', () => {
+    response$.error(
+      new HttpErrorResponse({
+        status: 403,
+        statusText: 'Forbidden'
+      })
+    );
+
+    fixture.detectChanges();
+
+    const alert = getElement().querySelector(
+      '.dashboard-profile-error[role="alert"]'
+    );
+
+    expect(alert?.textContent).toContain(
+      'You do not have permission to access this profile information.'
+    );
+
+    expect(
+      getElement().querySelector('.dashboard-profile-recovery')
+    ).toBeNull();
+
+    expect(
+      getElement().querySelector('.dashboard-profile-error button')
+    ).toBeNull();
+  });
+
+  it('displays an unavailable state without retry on 401 Unauthorized', () => {
     response$.error(
       new HttpErrorResponse({
         status: 401,
@@ -122,9 +160,20 @@ describe('DashboardComponent', () => {
     fixture.detectChanges();
 
     expect(
+      getElement().querySelector('.dashboard-profile-error')
+    ).toBeNull();
+
+    expect(
       getElement().querySelector('[role="alert"]')
-        ?.textContent
-    ).toContain('Your session is no longer valid.');
+    ).toBeNull();
+
+    expect(
+      getElement().querySelector('.dashboard-profile-recovery')
+    ).not.toBeNull();
+
+    expect(
+      getElement().querySelector('.dashboard-profile-recovery button')
+    ).toBeNull();
   });
 
 });

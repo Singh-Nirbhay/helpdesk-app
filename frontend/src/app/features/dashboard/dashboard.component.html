@@ -5,23 +5,19 @@
     <p>Welcome to the HelpDesk application.</p>
   </header>
 
-  @let result = state();
+  @let profile = profileState();
 
-  @if (result.status === 'loading') {
-
-  <div class="status-panel" role="status">
-    Verifying your account information...
+  @switch (profile.kind) {
+  @case ('loading') {
+  <div class="dashboard-profile-loading"
+       role="status">
+    Loading profile information...
   </div>
+  }
 
-  } @else if (result.status === 'error') {
-
-  <div class="error-panel" role="alert">
-    {{ result.message }}
-  </div>
-
-  } @else if (result.status === 'success') {
-
-  <section class="identity-card"
+  @case ('ready') {
+  <section id="dashboard-profile-ready"
+           class="identity-card"
            aria-labelledby="identity-heading">
 
     <h2 id="identity-heading">
@@ -36,19 +32,19 @@
 
       <div>
         <dt>User ID</dt>
-        <dd>{{ result.user.id }}</dd>
+        <dd>{{ profile.user.id }}</dd>
       </div>
 
       <div>
         <dt>Email address</dt>
-        <dd>{{ result.user.email }}</dd>
+        <dd>{{ profile.user.email }}</dd>
       </div>
 
       <div>
         <dt>Role</dt>
         <dd>
           <span class="role-badge">
-            {{ result.user.role }}
+            {{ profile.user.role }}
           </span>
         </dd>
       </div>
@@ -56,7 +52,42 @@
     </dl>
 
   </section>
+  }
 
+  @case ('error') {
+  <div class="dashboard-profile-error"
+       role="alert">
+
+    <p>{{ profile.message }}</p>
+
+    @if (profile.retryable) {
+    <button type="button"
+            class="secondary-button"
+            (click)="reloadProfile()">
+      Retry
+    </button>
+    }
+
+  </div>
+  }
+
+  @case ('unavailable') {
+  <div class="dashboard-profile-recovery">
+
+    <p role="status">
+      Profile information is not currently loaded.
+    </p>
+
+    @if (profile.retryable) {
+    <button type="button"
+            class="secondary-button"
+            (click)="reloadProfile()">
+      Retry
+    </button>
+    }
+
+  </div>
+  }
   }
 
 </section>
