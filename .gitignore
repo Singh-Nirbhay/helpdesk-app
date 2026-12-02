@@ -1,7 +1,9 @@
-# local environment
+# Local environment and secrets
 .env
-.env.local
+.env.*
+!.env.example
 *.usersecrets
+secrets.json
 
 # .NET build & IDE artifacts
 bin/

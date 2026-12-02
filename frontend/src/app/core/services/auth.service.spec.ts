@@ -48,7 +48,7 @@ describe('AuthService', () => {
   }
 
   beforeEach(() => {
-    sessionStorage.removeItem(storageKey);
+    sessionStorage.clear();
 
     TestBed.configureTestingModule({
       providers: [
@@ -58,154 +58,330 @@ describe('AuthService', () => {
       ]
     });
 
-    service = TestBed.inject(AuthService);
     httpTesting = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => {
-    httpTesting.verify();
-    TestBed.resetTestingModule();
-    sessionStorage.removeItem(storageKey);
-    vi.restoreAllMocks();
+    try {
+      httpTesting.verify();
+    } finally {
+      TestBed.resetTestingModule();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    }
   });
 
-  it('establishes a session after successful login', async () => {
-    const response = createResponse();
+  describe('session restoration', () => {
+    it('restores a valid stored session on initialization', () => {
+      // Arrange
+      const response = createResponse();
+      sessionStorage.setItem(storageKey, JSON.stringify(response));
 
-    const result = firstValueFrom(
-      service.login(credentials)
-    );
+      // Act
+      const restoredService = TestBed.inject(AuthService);
 
-    const request = httpTesting.expectOne(
-      `${authUrl}/login`
-    );
+      // Assert
+      expect(restoredService.session()).toEqual(response);
+      expect(restoredService.isAuthenticated()).toBe(true);
+      expect(restoredService.userRole()).toBe(response.role);
+      expect(restoredService.getToken()).toBe(response.accessToken);
+      expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(response));
+    });
 
-    expect(request.request.method).toBe('POST');
-    expect(request.request.body).toEqual(credentials);
+    it('discards an expired stored session on initialization', () => {
+      // Arrange
+      const expiredResponse: AuthResponse = {
+        ...createResponse(),
+        expiresAtUtc: new Date(Date.now() - 60_000).toISOString()
+      };
+      sessionStorage.setItem(storageKey, JSON.stringify(expiredResponse));
 
-    request.flush(response);
+      // Act
+      const restoredService = TestBed.inject(AuthService);
 
-    expect(await result).toEqual(response);
-    expect(service.isAuthenticated()).toBe(true);
-    expect(service.userRole()).toBe('Agent');
-    expect(service.getToken()).toBe(response.accessToken);
+      // Assert
+      expect(restoredService.session()).toBeNull();
+      expect(restoredService.isAuthenticated()).toBe(false);
+      expect(restoredService.userRole()).toBeNull();
+      expect(restoredService.getToken()).toBeNull();
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+    });
 
-    expect(sessionStorage.getItem(storageKey))
-      .toBe(JSON.stringify(response));
-  });
+    it('recovers safely from corrupted session JSON on initialization', () => {
+      // Arrange
+      sessionStorage.setItem(storageKey, '{invalid-json');
 
-  it('does not establish a session after failed login', async () => {
-    const result = firstValueFrom(
-      service.login(credentials)
-    );
+      // Act
+      const restoredService = TestBed.inject(AuthService);
 
-    const assertion = expect(result).rejects
-      .toMatchObject({ status: 401 });
+      // Assert
+      expect(restoredService.session()).toBeNull();
+      expect(restoredService.isAuthenticated()).toBe(false);
+      expect(restoredService.userRole()).toBeNull();
+      expect(restoredService.getToken()).toBeNull();
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+    });
 
-    httpTesting.expectOne(`${authUrl}/login`).flush(
-      { message: 'Invalid email or password' },
-      { status: 401, statusText: 'Unauthorized' }
-    );
+    const invalidSessions = [
+      { name: 'unsupported role', overrides: { role: 'SuperAdmin' } },
+      { name: 'blank access token', overrides: { accessToken: '   ' } },
+      { name: 'invalid expiration date', overrides: { expiresAtUtc: 'not-a-date' } }
+    ];
 
-    await assertion;
+    it.each(invalidSessions)(
+      'discards a stored session with $name',
+      ({ overrides }) => {
+        // Arrange
+        const invalidResponse = { ...createResponse(), ...overrides };
+        sessionStorage.setItem(storageKey, JSON.stringify(invalidResponse));
 
-    expect(service.session()).toBeNull();
-    expect(service.isAuthenticated()).toBe(false);
-    expect(service.getToken()).toBeNull();
-  });
+        // Act
+        const restoredService = TestBed.inject(AuthService);
 
-  it('rejects an already expired authentication response', async () => {
-    const response: AuthResponse = {
-      ...createResponse(),
-      expiresAtUtc: new Date(Date.now() - 1000)
-        .toISOString()
-    };
-
-    const result = firstValueFrom(
-      service.login(credentials)
-    );
-
-    const assertion = expect(result).rejects.toThrow(
-      'Invalid authentication response from the server.'
-    );
-
-    httpTesting.expectOne(`${authUrl}/login`)
-      .flush(response);
-
-    await assertion;
-
-    expect(service.session()).toBeNull();
-    expect(sessionStorage.getItem(storageKey)).toBeNull();
-  });
-
-  it('clears authentication state during logout', async () => {
-    const result = firstValueFrom(
-      service.login(credentials)
-    );
-
-    httpTesting.expectOne(`${authUrl}/login`)
-      .flush(createResponse());
-
-    await result;
-
-    const router = TestBed.inject(Router);
-
-    const navigate = vi.spyOn(router, 'navigate')
-      .mockResolvedValue(true);
-
-    await service.logout();
-
-    expect(service.session()).toBeNull();
-    expect(service.isAuthenticated()).toBe(false);
-    expect(service.userRole()).toBeNull();
-    expect(service.getToken()).toBeNull();
-
-    expect(sessionStorage.getItem(storageKey)).toBeNull();
-
-    expect(navigate).toHaveBeenCalledWith(
-      ['/login'],
-      { replaceUrl: true }
+        // Assert
+        expect(restoredService.session()).toBeNull();
+        expect(restoredService.isAuthenticated()).toBe(false);
+        expect(restoredService.userRole()).toBeNull();
+        expect(restoredService.getToken()).toBeNull();
+        expect(sessionStorage.getItem(storageKey)).toBeNull();
+      }
     );
   });
 
-  it('clears the session and redirects when the token expires',
-    async () => {
+  describe('authentication operations', () => {
+    beforeEach(() => {
+      service = TestBed.inject(AuthService);
+    });
 
-      vi.useFakeTimers();
+    it('establishes a session after successful login', async () => {
+      const response = createResponse();
 
-      try {
+      const result = firstValueFrom(
+        service.login(credentials)
+      );
+
+      const request = httpTesting.expectOne(
+        `${authUrl}/login`
+      );
+
+      expect(request.request.method).toBe('POST');
+      expect(request.request.body).toEqual(credentials);
+
+      request.flush(response);
+
+      expect(await result).toEqual(response);
+      expect(service.isAuthenticated()).toBe(true);
+      expect(service.userRole()).toBe('Agent');
+      expect(service.getToken()).toBe(response.accessToken);
+
+      expect(sessionStorage.getItem(storageKey))
+        .toBe(JSON.stringify(response));
+    });
+
+    it('does not establish a session after failed login', async () => {
+      const result = firstValueFrom(
+        service.login(credentials)
+      );
+
+      const assertion = expect(result).rejects
+        .toMatchObject({ status: 401 });
+
+      httpTesting.expectOne(`${authUrl}/login`).flush(
+        { message: 'Invalid email or password' },
+        { status: 401, statusText: 'Unauthorized' }
+      );
+
+      await assertion;
+
+      expect(service.session()).toBeNull();
+      expect(service.isAuthenticated()).toBe(false);
+      expect(service.getToken()).toBeNull();
+    });
+
+    it('rejects an already expired authentication response', async () => {
+      const response: AuthResponse = {
+        ...createResponse(),
+        expiresAtUtc: new Date(Date.now() - 1000)
+          .toISOString()
+      };
+
+      const result = firstValueFrom(
+        service.login(credentials)
+      );
+
+      const assertion = expect(result).rejects.toThrow(
+        'Invalid authentication response from the server.'
+      );
+
+      httpTesting.expectOne(`${authUrl}/login`)
+        .flush(response);
+
+      await assertion;
+
+      expect(service.session()).toBeNull();
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+    });
+
+    it('clears authentication state during logout', async () => {
+      const result = firstValueFrom(
+        service.login(credentials)
+      );
+
+      httpTesting.expectOne(`${authUrl}/login`)
+        .flush(createResponse());
+
+      await result;
+
+      const router = TestBed.inject(Router);
+
+      const navigate = vi.spyOn(router, 'navigate')
+        .mockResolvedValue(true);
+
+      await service.logout();
+
+      expect(service.session()).toBeNull();
+      expect(service.isAuthenticated()).toBe(false);
+      expect(service.userRole()).toBeNull();
+      expect(service.getToken()).toBeNull();
+
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+
+      expect(navigate).toHaveBeenCalledWith(
+        ['/login'],
+        { replaceUrl: true }
+      );
+    });
+
+    it('clears the session and redirects when the token expires',
+      async () => {
+
+        vi.useFakeTimers();
+
+        try {
+          const router = TestBed.inject(Router);
+
+          const navigate = vi.spyOn(router, 'navigate')
+            .mockResolvedValue(true);
+
+          const payload = {
+            email: 'agent@helpdesk.local',
+            password: 'test-password'
+          };
+
+          const response: AuthResponse = {
+            accessToken: 'test-token',
+            expiresAtUtc: new Date(
+              Date.now() + 1000
+            ).toISOString(),
+            email: payload.email,
+            fullName: 'Demo Agent',
+            role: 'Agent'
+          };
+
+          const result = firstValueFrom(
+            service.login(payload)
+          );
+
+          httpTesting.expectOne(`${authUrl}/login`)
+            .flush(response);
+
+          await result;
+
+          expect(service.isAuthenticated()).toBe(true);
+
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(service.session()).toBeNull();
+          expect(service.isAuthenticated()).toBe(false);
+          expect(service.getToken()).toBeNull();
+
+          expect(sessionStorage.getItem(storageKey))
+            .toBeNull();
+
+          expect(navigate).toHaveBeenCalledWith(
+            ['/login'],
+            { replaceUrl: true }
+          );
+
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    );
+
+    it('reuses an in-progress logout navigation', async () => {
+
+      const router = TestBed.inject(Router);
+
+      let completeNavigation!: (value: boolean) => void;
+
+      const pendingNavigation = new Promise<boolean>(
+        resolve => {
+          completeNavigation = resolve;
+        }
+      );
+
+      const navigate = vi.spyOn(router, 'navigate')
+        .mockReturnValue(pendingNavigation);
+
+      const firstLogout = service.logout();
+      const secondLogout = service.logout();
+
+      expect(firstLogout).toBe(secondLogout);
+
+      expect(navigate).toHaveBeenCalledTimes(1);
+
+      completeNavigation(true);
+
+      await expect(firstLogout).resolves.toBe(true);
+      await expect(secondLogout).resolves.toBe(true);
+    });
+
+    it.each(['login', 'register'] as const)(
+      'does not restore a session from a late %s response after logout',
+      async endpoint => {
         const router = TestBed.inject(Router);
 
-        const navigate = vi.spyOn(router, 'navigate')
+        vi.spyOn(router, 'navigate')
           .mockResolvedValue(true);
 
-        const payload = {
-          email: 'agent@helpdesk.local',
-          password: 'test-password'
+        const credentials = {
+          email: 'verification@example.com',
+          password: 'TestPassword!2026'
         };
 
-        const response: AuthResponse = {
-          accessToken: 'test-token',
-          expiresAtUtc: new Date(
-            Date.now() + 1000
-          ).toISOString(),
-          email: payload.email,
-          fullName: 'Demo Agent',
-          role: 'Agent'
-        };
+        const operation = endpoint === 'login'
+          ? service.login(credentials)
+          : service.register({
+            ...credentials,
+            fullName: 'Verification User'
+          });
 
-        const result = firstValueFrom(
-          service.login(payload)
+        const result = firstValueFrom(operation);
+
+        const assertion = expect(result).rejects.toThrow(
+          'Authentication operation is no longer active.'
         );
 
-        httpTesting.expectOne(`${authUrl}/login`)
-          .flush(response);
+        const request = httpTesting.expectOne(
+          `${authUrl}/${endpoint}`
+        );
 
-        await result;
+        await service.logout();
 
-        expect(service.isAuthenticated()).toBe(true);
+        const response: AuthResponse = {
+          accessToken: 'late-response-token',
+          expiresAtUtc: new Date(
+            Date.now() + 60_000
+          ).toISOString(),
+          email: credentials.email,
+          fullName: 'Verification User',
+          role: 'Customer'
+        };
 
-        await vi.advanceTimersByTimeAsync(1000);
+        request.flush(response);
+
+        await assertion;
 
         expect(service.session()).toBeNull();
         expect(service.isAuthenticated()).toBe(false);
@@ -213,158 +389,67 @@ describe('AuthService', () => {
 
         expect(sessionStorage.getItem(storageKey))
           .toBeNull();
-
-        expect(navigate).toHaveBeenCalledWith(
-          ['/login'],
-          { replaceUrl: true }
-        );
-
-      } finally {
-        vi.useRealTimers();
-      }
-    }
-  );
-
-  it('reuses an in-progress logout navigation', async () => {
-
-    const router = TestBed.inject(Router);
-
-    let completeNavigation!: (value: boolean) => void;
-
-    const pendingNavigation = new Promise<boolean>(
-      resolve => {
-        completeNavigation = resolve;
       }
     );
 
-    const navigate = vi.spyOn(router, 'navigate')
-      .mockReturnValue(pendingNavigation);
+    it('preserves the latest authentication session', async () => {
+      const firstResult = firstValueFrom(
+        service.login({
+          email: 'agent@helpdesk.local',
+          password: 'test-password'
+        })
+      );
 
-    const firstLogout = service.logout();
-    const secondLogout = service.logout();
-
-    expect(firstLogout).toBe(secondLogout);
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-
-    completeNavigation(true);
-
-    await expect(firstLogout).resolves.toBe(true);
-    await expect(secondLogout).resolves.toBe(true);
-  });
-
-  it.each(['login', 'register'] as const)(
-    'does not restore a session from a late %s response after logout',
-    async endpoint => {
-      const router = TestBed.inject(Router);
-
-      vi.spyOn(router, 'navigate')
-        .mockResolvedValue(true);
-
-      const credentials = {
-        email: 'verification@example.com',
-        password: 'TestPassword!2026'
-      };
-
-      const operation = endpoint === 'login'
-        ? service.login(credentials)
-        : service.register({
-          ...credentials,
-          fullName: 'Verification User'
-        });
-
-      const result = firstValueFrom(operation);
-
-      const assertion = expect(result).rejects.toThrow(
+      const firstAssertion = expect(firstResult).rejects.toThrow(
         'Authentication operation is no longer active.'
       );
 
-      const request = httpTesting.expectOne(
-        `${authUrl}/${endpoint}`
+      const firstRequest = httpTesting.expectOne(
+        `${authUrl}/login`
       );
 
-      await service.logout();
+      const secondResult = firstValueFrom(
+        service.login({
+          email: 'manager@helpdesk.local',
+          password: 'test-password'
+        })
+      );
+
+      const secondRequest = httpTesting.expectOne(
+        `${authUrl}/login`
+      );
 
       const response: AuthResponse = {
-        accessToken: 'late-response-token',
+        accessToken: 'manager-test-token',
         expiresAtUtc: new Date(
           Date.now() + 60_000
         ).toISOString(),
-        email: credentials.email,
-        fullName: 'Verification User',
-        role: 'Customer'
+        email: 'manager@helpdesk.local',
+        fullName: 'Demo Manager',
+        role: 'Manager'
       };
 
-      request.flush(response);
+      secondRequest.flush(response);
 
-      await assertion;
+      await secondResult;
 
-      expect(service.session()).toBeNull();
-      expect(service.isAuthenticated()).toBe(false);
-      expect(service.getToken()).toBeNull();
-
-      expect(sessionStorage.getItem(storageKey))
-        .toBeNull();
-    }
-  );
-
-  it('preserves the latest authentication session', async () => {
-    const firstResult = firstValueFrom(
-      service.login({
+      firstRequest.flush({
+        ...response,
+        accessToken: 'agent-test-token',
         email: 'agent@helpdesk.local',
-        password: 'test-password'
-      })
-    );
+        fullName: 'Demo Agent',
+        role: 'Agent'
+      });
 
-    const firstAssertion = expect(firstResult).rejects.toThrow(
-      'Authentication operation is no longer active.'
-    );
+      await firstAssertion;
 
-    const firstRequest = httpTesting.expectOne(
-      `${authUrl}/login`
-    );
+      expect(service.session()?.email)
+        .toBe('manager@helpdesk.local');
 
-    const secondResult = firstValueFrom(
-      service.login({
-        email: 'manager@helpdesk.local',
-        password: 'test-password'
-      })
-    );
+      expect(service.userRole()).toBe('Manager');
 
-    const secondRequest = httpTesting.expectOne(
-      `${authUrl}/login`
-    );
-
-    const response: AuthResponse = {
-      accessToken: 'manager-test-token',
-      expiresAtUtc: new Date(
-        Date.now() + 60_000
-      ).toISOString(),
-      email: 'manager@helpdesk.local',
-      fullName: 'Demo Manager',
-      role: 'Manager'
-    };
-
-    secondRequest.flush(response);
-
-    await secondResult;
-
-    firstRequest.flush({
-      ...response,
-      accessToken: 'agent-test-token',
-      email: 'agent@helpdesk.local',
-      fullName: 'Demo Agent',
-      role: 'Agent'
+      expect(service.getToken())
+        .toBe('manager-test-token');
     });
-
-    await firstAssertion;
-
-    expect(service.session()?.email)
-      .toBe('manager@helpdesk.local');
-
-    expect(service.userRole()).toBe('Manager');
-
-    expect(service.getToken())
-      .toBe('manager-test-token');
   });
 });
