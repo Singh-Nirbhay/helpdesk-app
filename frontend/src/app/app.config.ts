@@ -7,6 +7,10 @@ import {
 import { authInterceptor } from
   './core/interceptors/auth.interceptor';
 
+import {
+  errorInterceptor
+} from './core/interceptors/error.interceptor';
+
 import { routes } from './app.routes';
 
 export const appConfig: ApplicationConfig = {
@@ -14,7 +18,10 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
     provideHttpClient(
-      withInterceptors([authInterceptor])
+      withInterceptors([
+        authInterceptor,
+        errorInterceptor
+      ])
     )
   ]
 };
