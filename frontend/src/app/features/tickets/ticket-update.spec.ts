@@ -1,6 +1,9 @@
 
 import { describe, expect, it } from 'vitest';
-import type { TicketDetailDto } from './models/ticket.models';
+import type {
+  TicketDetailDto,
+  UpdateTicketRequestDto
+} from './models/ticket.models';
 import { getTicketEditPermissions } from './ticket.permissions';
 import { buildTicketUpdate } from './ticket-update';
 import type { TicketEditValues } from './ticket-update';
@@ -131,3 +134,215 @@ describe('buildTicketUpdate', () => {
     ).toBeNull();
   });
 });
+
+
+describe('buildTicketUpdate regression boundaries', () => {
+  const adminPermissions = getTicketEditPermissions('Admin', 'New');
+
+  const singleFieldChanges: {
+    name: string;
+    values: Partial<TicketEditValues>;
+    expected: Omit<UpdateTicketRequestDto, 'rowVersion'>;
+  }[] = [
+      {
+        name: 'title',
+        values: { title: '  Updated title  ' },
+        expected: { title: 'Updated title' }
+      },
+      {
+        name: 'description',
+        values: { description: '  Updated description  ' },
+        expected: { description: 'Updated description' }
+      },
+      {
+        name: 'categoryId',
+        values: { categoryId: 1 },
+        expected: { categoryId: 1 }
+      },
+      {
+        name: 'priorityId',
+        values: { priorityId: 2 },
+        expected: { priorityId: 2 }
+      },
+      {
+        name: 'status',
+        values: { status: 'Open' },
+        expected: { status: 'Open' }
+      },
+      {
+        name: 'assignedToId',
+        values: { assignedToId: 'agent-id' },
+        expected: { assignedToId: 'agent-id' }
+      }
+    ];
+
+  it.each(singleFieldChanges)(
+    'includes only changed $name and rowVersion',
+    ({ values, expected }) => {
+      // Arrange
+      const formValues = {
+        ...unchanged,
+        ...values
+      };
+
+      // Act
+      const result = buildTicketUpdate(
+        ticket,
+        formValues,
+        adminPermissions
+      );
+
+      // Assert
+      expect(result).toStrictEqual({
+        rowVersion: ticket.rowVersion,
+        ...expected
+      });
+    }
+  );
+
+  it('returns null when a customer changes only workflow fields', () => {
+    // Arrange
+    const formValues: TicketEditValues = {
+      ...unchanged,
+      status: 'Open',
+      assignedToId: 'agent-id'
+    };
+
+    const permissions = getTicketEditPermissions('Customer', 'New');
+
+    // Act
+    const result = buildTicketUpdate(ticket, formValues, permissions);
+
+    // Assert
+    expect(result).toBeNull();
+  });
+
+  it('returns null when an agent changes only content fields', () => {
+    // Arrange
+    const formValues: TicketEditValues = {
+      ...unchanged,
+      title: 'Unauthorized title',
+      description: 'Unauthorized description'
+    };
+
+    const permissions = getTicketEditPermissions('Agent', 'New');
+
+    // Act
+    const result = buildTicketUpdate(ticket, formValues, permissions);
+
+    // Assert
+    expect(result).toBeNull();
+  });
+
+  it('returns null when text differs only by surrounding whitespace', () => {
+    // Arrange
+    const formValues: TicketEditValues = {
+      ...unchanged,
+      title: `  ${ticket.title}  `,
+      description: `  ${ticket.description}  `
+    };
+
+    // Act
+    const result = buildTicketUpdate(
+      ticket,
+      formValues,
+      adminPermissions
+    );
+
+    // Assert
+    expect(result).toBeNull();
+  });
+
+  it('omits null assignee while preserving a permitted title update', () => {
+    // Arrange
+    const assignedTicket: TicketDetailDto = {
+      ...ticket,
+      assignedToId: 'agent-id'
+    };
+
+    const formValues: TicketEditValues = {
+      ...unchanged,
+      title: 'Updated title',
+      assignedToId: null
+    };
+
+    // Act
+    const result = buildTicketUpdate(
+      assignedTicket,
+      formValues,
+      adminPermissions
+    );
+
+    // Assert
+    expect(result).toStrictEqual({
+      rowVersion: assignedTicket.rowVersion,
+      title: 'Updated title'
+    });
+  });
+
+  it('omits an unchanged assignee while preserving a status update', () => {
+    // Arrange
+    const assignedTicket: TicketDetailDto = {
+      ...ticket,
+      assignedToId: 'agent-id'
+    };
+
+    const formValues: TicketEditValues = {
+      ...unchanged,
+      assignedToId: 'agent-id',
+      status: 'Open'
+    };
+
+    // Act
+    const result = buildTicketUpdate(
+      assignedTicket,
+      formValues,
+      adminPermissions
+    );
+
+    // Assert
+    expect(result).toStrictEqual({
+      rowVersion: assignedTicket.rowVersion,
+      status: 'Open'
+    });
+  });
+
+  it('supports reassignment using the rowVersion of the loaded ticket', () => {
+    // Arrange
+    const loadedTicket: TicketDetailDto = {
+      ...ticket,
+      assignedToId: 'agent-id',
+      rowVersion: 'AAAAAAAAB9Q='
+    };
+
+    const formValues: TicketEditValues = {
+      ...unchanged,
+      assignedToId: 'manager-id'
+    };
+
+    // Act
+    const result = buildTicketUpdate(
+      loadedTicket,
+      formValues,
+      adminPermissions
+    );
+
+    // Assert
+    expect(result).toStrictEqual({
+      rowVersion: loadedTicket.rowVersion,
+      assignedToId: 'manager-id'
+    });
+  });
+
+  it('returns null for an unauthenticated caller regardless of form changes', () => {
+    // Arrange
+    const permissions = getTicketEditPermissions(null, 'New');
+
+    // Act
+    const result = buildTicketUpdate(ticket, changes, permissions);
+
+    // Assert
+    expect(result).toBeNull();
+  });
+});
+
