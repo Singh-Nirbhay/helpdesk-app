@@ -20,6 +20,16 @@
       </div>
     }
 
+    @case ('unavailable') {
+      <h1 id="page-title">Ticket Details</h1>
+      <div class="state-panel ticket-detail-load-recovery">
+        <p role="status">Ticket data is not currently loaded.</p>
+        @if (view.retryable) {
+          <button type="button" class="secondary-button" (click)="reload()">Retry</button>
+        }
+      </div>
+    }
+
     @case ('ready') {
       <header class="page-header">
         <div>
@@ -27,7 +37,7 @@
           <h1 id="page-title">{{ view.ticket.title }}</h1>
         </div>
         <button type="button" class="secondary-button" (click)="reload()"
-          [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+          [disabled]="save.kind === 'saving'">
           Refresh Ticket
         </button>
       </header>
@@ -36,6 +46,14 @@
         <div class="notice conflict-panel" role="alert">
           <strong>Update conflict</strong>
           <p>{{ save.message }}</p>
+          <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+        </div>
+      } @else if (save.kind === 'uncertain') {
+        @if (save.message; as message) {
+          <div class="notice error-panel" role="alert">{{ message }}</div>
+        }
+        <div class="notice ticket-detail-save-recovery">
+          <p role="status">Reload the ticket to verify whether your changes were saved. Reloading discards your unsaved edits.</p>
           <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
         </div>
       } @else if (save.kind === 'error') {
@@ -82,7 +100,7 @@
             <h2 id="edit-title">Update Ticket</h2>
             <form [formGroup]="form" (ngSubmit)="submit()"
               [attr.aria-busy]="save.kind === 'saving'" novalidate>
-              <fieldset [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+              <fieldset [disabled]="isSaveLocked()">
                 @if (view.permissions.content) {
                   <div class="form-field">
                     <label for="edit-title-input">Title *</label>
@@ -91,7 +109,11 @@
                       [attr.aria-invalid]="form.controls.title.touched && form.controls.title.invalid">
                     <div id="edit-title-error">
                       @if (form.controls.title.touched && form.controls.title.invalid) {
-                        <p class="field-error">Enter a valid title of up to 200 characters.</p>
+                        @if (form.controls.title.getError('serverError'); as message) {
+                          <p class="field-error" data-server-error="title">{{ message }}</p>
+                        } @else {
+                          <p class="field-error">Enter a valid title of up to 200 characters.</p>
+                        }
                       }
                     </div>
                   </div>
@@ -102,7 +124,11 @@
                       [attr.aria-invalid]="form.controls.description.touched && form.controls.description.invalid"></textarea>
                     <div id="edit-description-error">
                       @if (form.controls.description.touched && form.controls.description.invalid) {
-                        <p class="field-error">Enter a valid description of up to 4,000 characters.</p>
+                        @if (form.controls.description.getError('serverError'); as message) {
+                          <p class="field-error" data-server-error="description">{{ message }}</p>
+                        } @else {
+                          <p class="field-error">Enter a valid description of up to 4,000 characters.</p>
+                        }
                       }
                     </div>
                   </div>
@@ -123,7 +149,11 @@
                     </select>
                     <div id="edit-category-error">
                       @if (form.controls.categoryId.touched && form.controls.categoryId.invalid) {
-                        <p class="field-error">Select a category.</p>
+                        @if (form.controls.categoryId.getError('serverError'); as message) {
+                          <p class="field-error" data-server-error="categoryId">{{ message }}</p>
+                        } @else {
+                          <p class="field-error">Select a category.</p>
+                        }
                       }
                     </div>
                   </div>
@@ -141,7 +171,11 @@
                     </select>
                     <div id="edit-priority-error">
                       @if (form.controls.priorityId.touched && form.controls.priorityId.invalid) {
-                        <p class="field-error">Select a priority.</p>
+                        @if (form.controls.priorityId.getError('serverError'); as message) {
+                          <p class="field-error" data-server-error="priorityId">{{ message }}</p>
+                        } @else {
+                          <p class="field-error">Select a priority.</p>
+                        }
                       }
                     </div>
                   </div>
@@ -151,15 +185,24 @@
                   <div class="form-row">
                     <div class="form-field">
                       <label for="edit-status">Status</label>
-                      <select id="edit-status" formControlName="status">
+                      <select id="edit-status" formControlName="status"
+                        aria-describedby="edit-status-error"
+                        [attr.aria-invalid]="form.controls.status.touched && form.controls.status.invalid">
                         @for (status of statuses; track status) {
                           <option [ngValue]="status">{{ status }}</option>
                         }
                       </select>
+                      <div id="edit-status-error">
+                        @if (form.controls.status.getError('serverError'); as message) {
+                          <p class="field-error" data-server-error="status">{{ message }}</p>
+                        }
+                      </div>
                     </div>
                     <div class="form-field">
                       <label for="edit-assignee">Assigned to</label>
-                      <select id="edit-assignee" formControlName="assignedToId">
+                      <select id="edit-assignee" formControlName="assignedToId"
+                        aria-describedby="edit-assignee-error edit-assignee-hint"
+                        [attr.aria-invalid]="form.controls.assignedToId.touched && form.controls.assignedToId.invalid">
                         <option [ngValue]="null" [disabled]="view.ticket.assignedToId !== null">Unassigned</option>
                         @if (view.ticket.assignedToId !== null && !hasOption(view.assignees, view.ticket.assignedToId)) {
                           <option [ngValue]="view.ticket.assignedToId">{{ view.ticket.assignedToName ?? 'Current assignee' }} (current)</option>
@@ -168,16 +211,23 @@
                           <option [ngValue]="assignee.id">{{ assignee.name }}</option>
                         }
                       </select>
-                      @if (view.ticket.assignedToId !== null) {
-                        <p class="field-hint">You can reassign this ticket. Unassignment is not supported.</p>
-                      }
+                      <div id="edit-assignee-error">
+                        @if (form.controls.assignedToId.getError('serverError'); as message) {
+                          <p class="field-error" data-server-error="assignedToId">{{ message }}</p>
+                        }
+                      </div>
+                      <div id="edit-assignee-hint">
+                        @if (view.ticket.assignedToId !== null) {
+                          <p class="field-hint">You can reassign this ticket. Unassignment is not supported.</p>
+                        }
+                      </div>
                     </div>
                   </div>
                 }
 
                 <div class="form-actions">
                   <button type="submit" class="primary-button"
-                    [disabled]="save.kind === 'saving' || save.kind === 'conflict'">
+                    [disabled]="isSaveLocked()">
                     {{ save.kind === 'saving' ? 'Saving...' : 'Save Changes' }}
                   </button>
                 </div>
@@ -185,10 +235,17 @@
             </form>
           </section>
         } @else {
-          <div class="notice error-panel" role="alert">
-            <p>{{ view.optionsError }}</p>
-            <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
-          </div>
+          @if (view.optionsError; as message) {
+            <div class="notice error-panel" role="alert">
+              <p>{{ message }}</p>
+              <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+            </div>
+          } @else {
+            <div class="notice ticket-detail-options-recovery">
+              <p role="status">Ticket edit options are not currently loaded.</p>
+              <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+            </div>
+          }
         }
       } @else {
         <div class="notice read-only-notice" role="status">

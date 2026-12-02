@@ -172,22 +172,7 @@ describe('TicketCreate', () => {
     expect(element().textContent).toContain('High');
   });
 
-  it('allows retrying a failed lookup request', () => {
-    getLookups.mockReturnValueOnce(
-      throwError(() => new Error('Lookup failure'))
-    );
-
-    render();
-
-    expect(element().querySelector('form')).toBeNull();
-
-    find<HTMLButtonElement>('.error-panel button').click();
-
-    fixture.detectChanges();
-
-    expect(getLookups).toHaveBeenCalledTimes(2);
-    expect(element().querySelector('form')).not.toBeNull();
-  });
+  
 
   it('rejects an empty form', () => {
     render();

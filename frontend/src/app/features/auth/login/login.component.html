@@ -7,10 +7,13 @@
     </header>
 
     @if (errorMessage(); as message) {
-    <div class="form-error" role="alert">
+    <div id="login-form-error"
+         class="form-error"
+         role="alert">
       {{ message }}
     </div>
     }
+    
 
     <form [formGroup]="form"
           (ngSubmit)="submit()"
@@ -34,16 +37,21 @@
           "
                aria-describedby="login-email-error" />
 
-        <div id="login-email-error"
+        <div id="login-email-error">
+          @if (form.controls.email.touched && form.controls.email.invalid) {
+          @if (form.controls.email.getError('serverError'); as message) {
+          <p id="login-email-server-error"
              class="field-error">
-          @if (
-          form.controls.email.touched &&
-          form.controls.email.invalid
-          ) {
-          @if (form.controls.email.hasError('required')) {
-          Email is required.
+            {{ message }}
+          </p>
+          } @else if (form.controls.email.hasError('required')) {
+          <p class="field-error">
+            Email is required.
+          </p>
           } @else if (form.controls.email.hasError('email')) {
-          Enter a valid email address.
+          <p class="field-error">
+            Enter a valid email address.
+          </p>
           }
           }
         </div>
@@ -67,13 +75,18 @@
           "
                aria-describedby="login-password-error" />
 
-        <div id="login-password-error"
+        <div id="login-password-error">
+          @if (form.controls.password.touched && form.controls.password.invalid) {
+          @if (form.controls.password.getError('serverError'); as message) {
+          <p id="login-password-server-error"
              class="field-error">
-          @if (
-          form.controls.password.touched &&
-          form.controls.password.hasError('required')
-          ) {
-          Password is required.
+            {{ message }}
+          </p>
+          } @else if (form.controls.password.hasError('required')) {
+          <p class="field-error">
+            Password is required.
+          </p>
+          }
           }
         </div>
 

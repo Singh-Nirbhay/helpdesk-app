@@ -30,6 +30,40 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
     };
     private readonly TicketTestFixture _fixture;
 
+    private static async Task<JsonDocument> ReadProblemResponseAsync(
+    HttpResponseMessage response,
+    HttpStatusCode expectedStatus)
+    {
+        Assert.Equal(expectedStatus, response.StatusCode);
+
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        var body = await response.Content.ReadAsStringAsync();
+
+        var document = JsonDocument.Parse(body);
+
+        try
+        {
+            var problem = document.RootElement;
+
+            Assert.Equal(
+                (int)expectedStatus,
+                problem.GetProperty("status").GetInt32());
+
+            Assert.False(string.IsNullOrWhiteSpace(
+                problem.GetProperty("traceId").GetString()));
+
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
     public TicketApiTests(TicketTestFixture fixture) => _fixture = fixture;
 
     [Fact]
@@ -237,9 +271,19 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.True(updated.UpdatedAt >= ticket.UpdatedAt);
         Assert.Equal(TicketStatus.New, updated.Status);
 
-        await AssertRejectedUnchangedAsync(customer, updated, new { priorityId = 1, status = "Open" }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(customer, updated, new { assignedToId = _fixture.UserId(Agent) }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(customer, updated, new Dictionary<string, object>(), HttpStatusCode.BadRequest);
+        await AssertRejectedUnchangedAsync(
+            customer,
+            updated,
+            new { priorityId = 1, status = "Open" },
+            HttpStatusCode.Forbidden,
+            "Customers cannot change ticket status or assignment.");
+
+        await AssertRejectedUnchangedAsync(
+            customer,
+            updated,
+            new { assignedToId = _fixture.UserId(Agent) },
+            HttpStatusCode.Forbidden,
+            "Customers cannot change ticket status or assignment."); await AssertRejectedUnchangedAsync(customer, updated, new Dictionary<string, object>(), HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(customer, updated, new { title = "   " }, HttpStatusCode.BadRequest);
 
         var opened = await UpdateTicketAsync(agent, updated, new { status = "Open" });
@@ -255,9 +299,19 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         using var customer = await _fixture.LoginAsync(Customer);
         using var staff = await _fixture.LoginAsync(key);
         var ticket = await CreateTicketAsync(customer);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { title = "Forbidden", priorityId = 4 }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { description = "Forbidden" }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = _fixture.UserId(Customer) }, HttpStatusCode.BadRequest);
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { title = "Forbidden", priorityId = 4 },
+            HttpStatusCode.Forbidden,
+            "Agents and managers cannot change the ticket title or description.");
+
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { description = "Forbidden" },
+            HttpStatusCode.Forbidden,
+            "Agents and managers cannot change the ticket title or description."); await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = _fixture.UserId(Customer) }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = "missing-user" }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(staff, ticket, new { status = "Unknown" }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(staff, ticket, new { categoryId = 2147483647 }, HttpStatusCode.BadRequest);
@@ -462,13 +516,49 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         => await response.Content.ReadFromJsonAsync<TicketDetailDto>(TicketJsonOptions)
             ?? throw new InvalidOperationException("Missing ticket detail.");
 
-    private static async Task AssertRejectedUnchangedAsync(HttpClient client, TicketDetailDto before,
-        object payload, HttpStatusCode expected)
+    private static async Task AssertRejectedUnchangedAsync(
+     HttpClient client,
+     TicketDetailDto before,
+     object payload,
+     HttpStatusCode expected,
+     string? expectedProblemDetail = null)
     {
         using var response = await client.PatchAsJsonAsync(
-            $"{Tickets}/{before.Id}", WithRowVersion(payload, before.RowVersion));
+            $"{Tickets}/{before.Id}",
+            WithRowVersion(payload, before.RowVersion));
+
         Assert.Equal(expected, response.StatusCode);
-        Assert.Equal(before, await ReadTicketAsync(client, before.Id));
+
+        if (expected == HttpStatusCode.Forbidden)
+        {
+
+            Assert.NotNull(expectedProblemDetail);
+
+            Assert.Equal(
+                "application/problem+json",
+                response.Content.Headers.ContentType?.MediaType);
+
+            using var problem = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync());
+
+            var root = problem.RootElement;
+
+            Assert.Equal(
+                403,
+                root.GetProperty("status").GetInt32());
+
+            Assert.Equal(
+                "Forbidden",
+                root.GetProperty("title").GetString());
+
+            Assert.Equal(
+                expectedProblemDetail,
+                root.GetProperty("detail").GetString());
+        }
+
+        Assert.Equal(
+            before,
+            await ReadTicketAsync(client, before.Id));
     }
 
     private sealed class BeforeFirstSaveInterceptor(Func<CancellationToken, Task> beforeSave) : SaveChangesInterceptor
@@ -548,5 +638,190 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         {
             Assert.False(string.IsNullOrWhiteSpace(user.Name));
         });
+    }
+
+    [Fact]
+    public async Task Noncanonical_row_version_returns_validation_problem_details()
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+
+        var ticket = await CreateTicketAsync(customer);
+
+        using var response = await customer.PatchAsJsonAsync(
+            $"{Tickets}/{ticket.Id}",
+            new
+            {
+                title = "Updated title",
+                rowVersion = "AAAAAAAAAAB="
+            });
+
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            response.StatusCode);
+
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            400,
+            problem.GetProperty("status").GetInt32());
+
+        Assert.False(string.IsNullOrWhiteSpace(
+            problem.GetProperty("traceId").GetString()));
+
+        var errors = problem.GetProperty("errors");
+
+        Assert.True(errors.TryGetProperty(
+            "rowVersion", out var versionErrors));
+
+        Assert.True(versionErrors.GetArrayLength() > 0);
+
+        Assert.Equal(
+            ticket,
+            await ReadTicketAsync(customer, ticket.Id));
+    }
+
+    [Fact]
+    public async Task Anonymous_request_returns_unauthorized_problem_details()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        client.DefaultRequestHeaders.Accept.ParseAdd(
+            "application/problem+json");
+
+        using var response = await client.GetAsync(Tickets);
+
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            response.StatusCode);
+
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            401,
+            problem.GetProperty("status").GetInt32());
+
+        Assert.False(string.IsNullOrWhiteSpace(
+            problem.GetProperty("traceId").GetString()));
+
+        Assert.True(
+            response.Headers.Contains("WWW-Authenticate"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task Invalid_creation_returns_fluent_validation_errors(
+       string? title)
+    {
+        using var client = await _fixture.LoginAsync(Customer);
+
+        using var response = await client.PostAsJsonAsync(
+            Tickets,
+            new
+            {
+                title,
+                description = "Unable to connect.",
+                categoryId = 0,
+                priorityId = 3
+            });
+
+        using var document = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.BadRequest);
+
+        var errors = document.RootElement.GetProperty("errors");
+
+        Assert.Contains(
+            errors.GetProperty("title").EnumerateArray(),
+            error => error.GetString() == "Title is required.");
+
+        Assert.Contains(
+            errors.GetProperty("categoryId").EnumerateArray(),
+            error => error.GetString() == "Select a valid category.");
+
+        Assert.False(errors.TryGetProperty("Title", out _));
+        Assert.False(errors.TryGetProperty("CategoryId", out _));
+    }
+
+    [Fact]
+    public async Task Invalid_credentials_return_unauthorized_problem_details()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/auth/login",
+            new
+            {
+                email = "nonexistent@example.test",
+                password = "InvalidPassword1!"
+            });
+
+        using var document = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.Unauthorized);
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            "Unauthorized",
+            problem.GetProperty("title").GetString());
+
+        Assert.Equal(
+            "Invalid email or password.",
+            problem.GetProperty("detail").GetString());
+
+        Assert.False(problem.TryGetProperty("message", out _));
+    }
+
+    [Fact]
+    public async Task Registration_failure_returns_validation_problem_details()
+    {
+        using var client = await _fixture.AnonymousClientAsync();
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/auth/register",
+            new
+            {
+                fullName = "Test Customer",
+                email = "reserved@helpdesk.local",
+                password = "ValidPassword1!"
+            });
+
+        using var document = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.BadRequest);
+
+        var problem = document.RootElement;
+
+        Assert.Equal(
+            "Registration failed",
+            problem.GetProperty("title").GetString());
+
+        var errors = problem.GetProperty("errors");
+
+        Assert.True(errors.TryGetProperty(
+            "registration", out var registrationErrors));
+
+        Assert.Contains(
+            registrationErrors.EnumerateArray(),
+            error => error.GetString() ==
+                "Registration could not be completed.");
+
+        Assert.False(problem.TryGetProperty("message", out _));
     }
 }

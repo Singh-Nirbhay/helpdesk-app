@@ -89,3 +89,50 @@ dd {
     padding: 18px;
   }
 }
+
+.dashboard-profile-loading,
+.dashboard-profile-recovery,
+.dashboard-profile-error {
+  padding: 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  color: #475569;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.dashboard-profile-error {
+  border-color: #fecaca;
+  background-color: #fef2f2;
+  color: #991b1b;
+}
+
+  .dashboard-profile-recovery p,
+  .dashboard-profile-error p {
+    margin: 0;
+  }
+
+  .dashboard-profile-recovery button,
+  .dashboard-profile-error button {
+    margin-top: 0.75rem;
+  }
+
+.profile-information {
+  display: grid;
+  grid-template-columns: repeat( auto-fit, minmax(min(100%, 220px), 1fr) );
+  gap: 1rem;
+  margin: 0;
+}
+
+  .profile-information dt {
+    color: #64748b;
+    font-size: 0.8125rem;
+  }
+
+  .profile-information dd {
+    margin: 0.375rem 0 0;
+    color: #334155;
+    overflow-wrap: anywhere;
+  }

@@ -10,21 +10,59 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using HelpDesk.Api.Data.Seed;
 using System.Text.Json.Serialization;
+using HelpDesk.Api.Middleware;
+using FluentValidation;
+using HelpDesk.Api.Validators;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = context =>
+    {
+        context.ProblemDetails.Extensions["traceId"] =
+            context.HttpContext.TraceIdentifier;
+
+        if (context.ProblemDetails is HttpValidationProblemDetails validationProblem)
+        {
+            validationProblem.Errors = validationProblem.Errors
+                .GroupBy(error =>
+                    JsonNamingPolicy.CamelCase.ConvertName(error.Key),
+                    StringComparer.Ordinal)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group
+                        .SelectMany(error => error.Value)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray(),
+                    StringComparer.Ordinal);
+        }
+    };
+});
+
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+builder.Services.AddValidatorsFromAssemblyContaining<Program>();
+
 // Add services to the container.
 
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
-    {
-        options.JsonSerializerOptions.Converters.Add(
-            new JsonStringEnumConverter<TicketStatus>(
-                namingPolicy: null,
-                allowIntegerValues: false));
-    });
+builder.Services.AddControllers(options =>
+{
+
+    options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes
+        = true;
+    options.Filters.Add<ValidationFilter>();
+})
+.AddJsonOptions(options =>
+{
+    options.JsonSerializerOptions.Converters.Add(
+        new JsonStringEnumConverter<TicketStatus>(
+            namingPolicy: null,
+            allowIntegerValues: false));
+});
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
@@ -85,7 +123,8 @@ builder.Services
         var jwt = jwtOptions.Value;
 
         options.MapInboundClaims = true;
-        options.IncludeErrorDetails = false;
+        options.IncludeErrorDetails =
+                               builder.Environment.IsDevelopment();
         options.SaveToken = false;
 
         options.TokenValidationParameters =
@@ -138,6 +177,9 @@ builder.Services.AddOptions<JwtOptions>()
     .ValidateOnStart();
 
 var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

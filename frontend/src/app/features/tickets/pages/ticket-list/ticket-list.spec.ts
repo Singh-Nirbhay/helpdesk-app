@@ -118,13 +118,30 @@ describe('TicketList', () => {
 
     const element = fixture.nativeElement as HTMLElement;
 
+    const recoveryPanel = element.querySelector<HTMLElement>(
+      '.ticket-list-recovery'
+    );
+
+    expect(recoveryPanel).not.toBeNull();
+
+    expect(recoveryPanel?.getAttribute('role'))
+      .toBe('status');
+
+    expect(recoveryPanel?.textContent)
+      .toContain('Ticket data is not currently loaded.');
+
     expect(element.querySelector('[role="alert"]'))
-      .not.toBeNull();
+      .toBeNull();
 
-    const retryButton =
-      element.querySelector<HTMLButtonElement>('.error-panel button')!;
+    const retryButton = element.querySelector<HTMLButtonElement>(
+      '.ticket-list-recovery button'
+    );
 
-    retryButton.click();
+    expect(retryButton).not.toBeNull();
+    expect(retryButton?.disabled).toBe(false);
+
+    retryButton!.click();
+
     fixture.detectChanges();
 
     expect(list).toHaveBeenCalledTimes(2);

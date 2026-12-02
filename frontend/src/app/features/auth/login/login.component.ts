@@ -1,5 +1,3 @@
-import { HttpErrorResponse } from '@angular/common/http';
-
 import {
   ChangeDetectionStrategy,
   Component,
@@ -21,7 +19,6 @@ import {
 } from '@angular/router';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-
 import { finalize, switchMap } from 'rxjs';
 
 import { AuthService } from '../../../core/services/auth.service';
@@ -29,6 +26,15 @@ import { AuthService } from '../../../core/services/auth.service';
 import type {
   LoginRequest
 } from '../../../core/models/auth.models';
+
+import {
+  isGlobalHttpError,
+  parseApiError
+} from '../../../core/utils/api-error.utils';
+
+import {
+  resolveFormError
+} from '../../../core/utils/form-validation.utils';
 
 @Component({
   selector: 'app-login',
@@ -135,23 +141,28 @@ export class LoginComponent {
     }
   }
 
-  private getLoginError(error: unknown): string {
-    if (error instanceof HttpErrorResponse) {
-      switch (error.status) {
-        case 401:
-          return 'Invalid email or password';
-
-        case 400:
-          return 'Please check your email and password.';
-
-        case 0:
-          return 'Unable to connect to the server. Please try again.';
-
-        case 429:
-          return 'Too many attempts. Please try again later.';
-      }
+  private getLoginError(error: unknown): string | null {
+    if (isGlobalHttpError(error)) {
+      return null;
     }
 
-    return 'Unable to sign in. Please try again.';
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 400:
+        return resolveFormError(this.form, parsed);
+
+      case 401:
+        return 'Invalid email or password';
+
+      case 429:
+        return 'Too many attempts. Please try again later.';
+
+      case null:
+        return 'Unable to sign in. Please try again.';
+
+      default:
+        return parsed.message;
+    }
   }
 }

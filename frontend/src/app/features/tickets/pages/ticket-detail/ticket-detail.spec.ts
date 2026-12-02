@@ -233,6 +233,9 @@ describe('TicketDetail', () => {
     enterTitle('Updated title');
     submit();
     expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
+    expect(
+      find<HTMLButtonElement>('.page-header button').disabled
+    ).toBe(true);
     submit();
     expect(update).toHaveBeenCalledOnce();
     response.next(freshTicket);
@@ -241,23 +244,66 @@ describe('TicketDetail', () => {
     expect(element().textContent).toContain('Ticket updated successfully.');
   });
 
-  it('preserves draft on conflict, blocks retry, then reloads as read-only if status changed', async () => {
-    update.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409, statusText: 'Conflict' })));
-    await render();
-    enterTitle('My draft');
-    submit();
-    expect(element().querySelector('.conflict-panel')).not.toBeNull();
-    expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
-    expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
-    submit();
-    expect(update).toHaveBeenCalledOnce();
-    getById.mockReturnValue(of({ ...freshTicket, status: 'Open' }));
-    reloadConflict();
-    expect(getById).toHaveBeenCalledTimes(2);
-    expect(element().querySelector('.conflict-panel')).toBeNull();
-    expect(element().querySelector('form')).toBeNull();
-    expect(element().textContent).toContain('This ticket is read-only.');
-  });
+  it.each([
+    '.conflict-panel button',
+    '.page-header button'
+  ])(
+    'preserves draft on conflict and recovers through %s',
+    async (reloadSelector) => {
+      update.mockReturnValue(
+        throwError(() => new HttpErrorResponse({
+          status: 409,
+          statusText: 'Conflict'
+        }))
+      );
+
+      await render();
+
+      enterTitle('My draft');
+      submit();
+
+      expect(
+        element().querySelector('.conflict-panel')
+      ).not.toBeNull();
+
+      expect(
+        find<HTMLInputElement>('#edit-title-input').value
+      ).toBe('My draft');
+
+      expect(
+        find<HTMLButtonElement>('button[type="submit"]').disabled
+      ).toBe(true);
+
+      submit();
+
+      expect(update).toHaveBeenCalledOnce();
+
+      const reloadButton =
+        find<HTMLButtonElement>(reloadSelector);
+
+      expect(reloadButton.disabled).toBe(false);
+
+      getById.mockReturnValue(
+        of({ ...freshTicket, status: 'Open' })
+      );
+
+      reloadButton.click();
+      harness.detectChanges();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+
+      expect(
+        element().querySelector('.conflict-panel')
+      ).toBeNull();
+
+      expect(
+        element().querySelector('form')
+      ).toBeNull();
+
+      expect(element().textContent)
+        .toContain('This ticket is read-only.');
+    }
+  );
 
   it('reloads a stale version and only saves after the user makes a new change', async () => {
     update.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })));

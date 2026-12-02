@@ -206,3 +206,27 @@ button:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+
+.recovery-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  color: #475569;
+
+  p {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  .recovery-hint {
+    font-size: 0.8rem;
+  }
+}

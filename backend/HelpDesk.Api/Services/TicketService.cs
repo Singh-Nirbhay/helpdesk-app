@@ -134,6 +134,15 @@ public sealed class TicketService : ITicketService
                 "Customers can only edit tickets in the New state.");
         }
 
+        var restrictedFieldError = GetRestrictedFieldError(
+            request, caller);
+
+        if (restrictedFieldError is not null)
+        {
+            return TicketResult<TicketDetailDto>.Forbidden(
+                restrictedFieldError);
+        }
+
         if (!IsValidRowVersion(request.RowVersion))
         {
             return TicketResult<TicketDetailDto>.InvalidInput(
@@ -141,7 +150,7 @@ public sealed class TicketService : ITicketService
         }
 
         var validationError = await ValidateUpdateRequestAsync(
-            request, caller, cancellationToken);
+            request, cancellationToken);
 
         if (validationError is not null)
         {
@@ -283,21 +292,12 @@ public sealed class TicketService : ITicketService
     }
 
     private async Task<string?> ValidateUpdateRequestAsync(
-        UpdateTicketRequestDto request,
-        TicketCaller caller,
-        CancellationToken cancellationToken)
+    UpdateTicketRequestDto request,
+    CancellationToken cancellationToken)
     {
         if (!HasRequestedChanges(request))
         {
             return "At least one update field must be provided.";
-        }
-
-        var restrictedFieldError = GetRestrictedFieldError(
-            request, caller);
-
-        if (restrictedFieldError is not null)
-        {
-            return restrictedFieldError;
         }
 
         var fieldError = ValidateUpdateFieldValues(request);

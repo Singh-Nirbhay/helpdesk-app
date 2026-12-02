@@ -7,7 +7,9 @@
     </header>
 
     @if (errorMessage(); as message) {
-    <div class="form-error" role="alert">
+    <div id="register-form-error"
+         class="form-error"
+         role="alert">
       {{ message }}
     </div>
     }
@@ -42,7 +44,12 @@
           form.controls.fullName.touched &&
           form.controls.fullName.invalid
           ) {
-          @if (form.controls.fullName.hasError('required')) {
+          @if (form.controls.fullName.getError('serverError'); as message) {
+          <p id="register-full-name-server-error"
+             class="field-error">
+            {{ message }}
+          </p>
+          } @else if (form.controls.fullName.hasError('required')) {
           Full name is required.
           } @else if (
           form.controls.fullName.hasError('minlength') ||
@@ -86,7 +93,12 @@
           form.controls.email.touched &&
           form.controls.email.invalid
           ) {
-          @if (form.controls.email.hasError('required')) {
+          @if (form.controls.email.getError('serverError'); as message) {
+          <p id="register-email-server-error"
+             class="field-error">
+            {{ message }}
+          </p>
+          } @else if (form.controls.email.hasError('required')) {
           Email is required.
           } @else if (
           form.controls.email.hasError('maxlength')
@@ -136,7 +148,12 @@
           form.controls.password.touched &&
           form.controls.password.invalid
           ) {
-          @if (
+          @if (form.controls.password.getError('serverError'); as message) {
+          <p id="register-password-server-error"
+             class="field-error">
+            {{ message }}
+          </p>
+          } @else if (
           form.controls.password.hasError('required')
           ) {
           Password is required.
