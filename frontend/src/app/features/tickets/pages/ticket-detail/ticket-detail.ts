@@ -2,11 +2,11 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  computed,
   inject,
   signal
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import {
   FormControl,
   FormGroup,
@@ -32,6 +32,8 @@ import {
 
 import { AuthService } from '../../../../core/services/auth.service';
 import type { AppRole } from '../../../../core/models/auth.models';
+import { isGlobalHttpError, parseApiError } from '../../../../core/utils/api-error.utils';
+import { resolveFormError } from '../../../../core/utils/form-validation.utils';
 import { TicketService } from '../../services/ticket.service';
 import { TICKET_STATUSES } from '../../models/ticket.models';
 import type {
@@ -57,6 +59,7 @@ interface ReadyState {
 
 type DetailState =
   | { kind: 'loading' }
+  | { kind: 'unavailable'; retryable: boolean }
   | { kind: 'error'; message: string; retryable: boolean }
   | ReadyState;
 
@@ -66,9 +69,8 @@ type SaveState =
   | { kind: 'saved' }
   | { kind: 'unchanged' }
   | { kind: 'conflict'; message: string }
-  | { kind: 'error'; message: string }
-  | { kind: 'uncertain' }
-  ;
+  | { kind: 'uncertain'; message: string | null }
+  | { kind: 'error'; message: string };
 
 @Component({
   selector: 'app-ticket-detail',
@@ -89,6 +91,10 @@ export class TicketDetail {
 
   protected readonly state = signal<DetailState>({ kind: 'loading' });
   protected readonly saveState = signal<SaveState>({ kind: 'idle' });
+  protected readonly isSaveLocked = computed(() => {
+    const kind = this.saveState().kind;
+    return kind === 'saving' || kind === 'conflict' || kind === 'uncertain';
+  });
   protected readonly statuses = TICKET_STATUSES;
 
   protected readonly form = new FormGroup({
@@ -175,12 +181,10 @@ export class TicketDetail {
   }
 
   private canSubmit(view: ReadyState): boolean {
-    const kind = this.saveState().kind;
-
     return view.permissions.classification &&
       view.lookups !== null &&
       this.authService.userRole() === view.role &&
-      kind !== 'saving' && kind !== 'conflict';
+      !this.isSaveLocked();
   }
 
   private beginLoad(): void {
@@ -198,7 +202,7 @@ export class TicketDetail {
     }
 
     if (role === null) {
-      return of<DetailState>({ kind: 'error', message: 'Please sign in to view this ticket.', retryable: false });
+      return of<DetailState>({ kind: 'unavailable', retryable: false });
     }
 
     return this.ticketService.getById(id).pipe(
@@ -234,9 +238,9 @@ export class TicketDetail {
       map(({ lookups, assignees }): ReadyState => ({
         kind: 'ready', ticket, role, permissions, lookups, assignees, optionsError: null
       })),
-      catchError(() => of<DetailState>({
+      catchError((error: unknown) => of<DetailState>({
         kind: 'ready', ticket, role, permissions, lookups: null, assignees: [],
-        optionsError: 'Unable to load ticket edit options. Reload the ticket to try again.'
+        optionsError: this.getOptionsError(error)
       }))
     );
   }
@@ -272,6 +276,14 @@ export class TicketDetail {
           return;
         }
 
+        if (!this.hasUsableUpdateResponse(ticket, view.ticket.id)) {
+          this.saveState.set({
+            kind: 'uncertain',
+            message: 'The server returned an unexpected update response.'
+          });
+          return;
+        }
+
         this.applyView({
           ...view,
           ticket,
@@ -281,7 +293,7 @@ export class TicketDetail {
       },
       error: (error: unknown) => {
         if (this.isCurrentView(view)) {
-          this.saveState.set(this.getSaveError(error));
+          this.saveState.set(this.getSaveError(error, payload));
         }
       }
     });
@@ -292,37 +304,85 @@ export class TicketDetail {
   }
 
   private getLoadError(error: unknown): DetailState {
-    if (error instanceof HttpErrorResponse) {
-      if (error.status === 404) {
-        return { kind: 'error', message: 'Ticket not found or unavailable.', retryable: false };
-      }
-      if (error.status === 403 || error.status === 401) {
-        return { kind: 'error', message: 'You cannot access this ticket. Check your session and permissions.', retryable: false };
-      }
+    if (isGlobalHttpError(error)) {
+      return { kind: 'unavailable', retryable: true };
     }
 
-    return { kind: 'error', message: 'Unable to load the ticket. Please try again.', retryable: true };
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 401:
+        return { kind: 'unavailable', retryable: false };
+      case 404:
+        return { kind: 'error', message: 'Ticket not found or unavailable.', retryable: false };
+      case 403:
+        return { kind: 'error', message: 'You cannot access this ticket. Check your permissions.', retryable: false };
+      case null:
+        return { kind: 'error', message: 'Unable to load the ticket. Please try again.', retryable: true };
+      default:
+        return { kind: 'error', message: parsed.message, retryable: true };
+    }
   }
 
-  private getSaveError(error: unknown): SaveState {
-    if (error instanceof HttpErrorResponse) {
-      switch (error.status) {
-        case 409:
-          return {
-            kind: 'conflict',
-            message: 'This ticket has changed or is no longer editable. Reload the ticket before making further changes. Reloading discards your unsaved edits.'
-          };
-        case 400:
-          return { kind: 'error', message: 'The update was rejected. Check your fields and selected options.' };
-        case 401:
-          return { kind: 'error', message: 'Your session has expired. Please sign in again.' };
-        case 403:
-          return { kind: 'error', message: 'You do not have permission to update this ticket.' };
-        case 404:
-          return { kind: 'error', message: 'This ticket is no longer available. Reload it to check.' };
-      }
+  private getOptionsError(error: unknown): string | null {
+    if (isGlobalHttpError(error)) {
+      return null;
     }
 
-    return { kind: 'error', message: 'The update could not be confirmed. Reload the ticket to check its current state before retrying.' };
+    const parsed = parseApiError(error);
+
+    if (parsed.status === 401) {
+      return null;
+    }
+
+    if (parsed.status === 403) {
+      return 'You do not have permission to load ticket edit options.';
+    }
+
+    return 'Unable to load ticket edit options. Reload the ticket to try again.';
+  }
+
+  private getSaveError(error: unknown, payload: UpdateTicketRequestDto): SaveState {
+    if (isGlobalHttpError(error)) {
+      return { kind: 'uncertain', message: null };
+    }
+
+    const parsed = parseApiError(error);
+
+    switch (parsed.status) {
+      case 409:
+        return {
+          kind: 'conflict',
+          message: 'This ticket has changed or is no longer editable. Reload the ticket before making further changes. Reloading discards your unsaved edits.'
+        };
+      case 400: {
+        const submittedFields = Object.keys(payload).filter(field => field !== 'rowVersion');
+        const message = resolveFormError(this.form, parsed, submittedFields);
+        return message === null ? { kind: 'idle' } : { kind: 'error', message };
+      }
+      case 401:
+        return { kind: 'idle' };
+      case 403:
+        return { kind: 'error', message: 'You do not have permission to update this ticket.' };
+      case 404:
+        return { kind: 'error', message: 'This ticket is no longer available. Reload it to check.' };
+    }
+
+    if (this.isUncertainOutcome(parsed.status)) {
+      return { kind: 'uncertain', message: 'The update could not be confirmed.' };
+    }
+
+    return { kind: 'error', message: parsed.message };
+  }
+
+  private isUncertainOutcome(status: number | null): boolean {
+    return status === null || status === 408 || status < 400 || status >= 500;
+  }
+
+  private hasUsableUpdateResponse(ticket: TicketDetailDto, expectedId: number): boolean {
+    // SQL Server rowversion is eight bytes, encoded as canonical Base64.
+    return ticket?.id === expectedId &&
+      typeof ticket.rowVersion === 'string' &&
+      /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(ticket.rowVersion);
   }
 }
