@@ -163,6 +163,7 @@ builder.Services.AddAuthorization();
 //application service
 builder.Services.AddScoped<ILookupService, LookupService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 
 builder.Services.AddScoped<
     ITicketNumberGenerator,

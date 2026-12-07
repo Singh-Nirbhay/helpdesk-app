@@ -200,7 +200,7 @@ public sealed class TicketServiceTests
     public async Task Update_customer_cannot_edit_own_open_ticket()
     {
         using var factory = new TestDbContextFactory();
-        var ticket = await factory.SeedTicketAsync(status: TicketStatus.Open);
+        var ticket = await factory.SeedTicketAsync(status: TicketStatus.InProgress);
         await using var context = factory.CreateContext();
         var service = new TicketService(context, UnusedGenerator());
         var request = new UpdateTicketRequestDto(
@@ -214,7 +214,7 @@ public sealed class TicketServiceTests
     }
 
     [Theory]
-    [InlineData(TicketStatus.Open, null)]
+    [InlineData(TicketStatus.InProgress, null)]
     [InlineData(null, AgentId)]
     public async Task Update_customer_cannot_change_status_or_assignment(
         TicketStatus? status, string? assigneeId)
@@ -245,7 +245,7 @@ public sealed class TicketServiceTests
         await using var context = factory.CreateContext();
         var service = new TicketService(context, UnusedGenerator());
         var request = new UpdateTicketRequestDto(
-            Status: TicketStatus.Open, AssignedToId: AgentId,
+            Status: TicketStatus.InProgress, AssignedToId: AgentId,
             RowVersion: VersionOf(ticket));
 
         var result = await service.UpdateAsync(
@@ -255,7 +255,7 @@ public sealed class TicketServiceTests
         var detail = Assert.IsType<TicketDetailDto>(result.Value);
         await using var verification = factory.CreateContext();
         var saved = await verification.Tickets.SingleAsync(t => t.Id == ticket.Id);
-        Assert.Equal(TicketStatus.Open, saved.Status);
+        Assert.Equal(TicketStatus.InProgress, saved.Status);
         Assert.Equal(AgentId, saved.AssignedToId);
         Assert.Equal(saved.Status, detail.Status);
         Assert.Equal(saved.AssignedToId, detail.AssignedToId);
@@ -296,7 +296,7 @@ public sealed class TicketServiceTests
         await using var context = factory.CreateContext();
         var service = new TicketService(context, UnusedGenerator());
         var request = new UpdateTicketRequestDto(
-            Status: TicketStatus.Open, AssignedToId: Customer2Id,
+            Status: TicketStatus.InProgress, AssignedToId: Customer2Id,
             RowVersion: VersionOf(ticket));
 
         var result = await service.UpdateAsync(ticket.Id, request, Agent, Ct);

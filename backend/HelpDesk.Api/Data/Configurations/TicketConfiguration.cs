@@ -14,6 +14,22 @@ public class TicketConfiguration
 
         builder.HasKey(t => t.Id);
 
+        builder.ToTable("Tickets", table =>
+        {
+            table.HasCheckConstraint(
+                "CK_Tickets_Status",
+                "[Status] IN (1, 2, 4, 5, 6)");
+
+            table.HasCheckConstraint(
+                "CK_Tickets_HandoverCount",
+                "[HandoverCount] >= 0");
+
+            table.HasCheckConstraint(
+                "CK_Tickets_ClosureType",
+                "[ClosureType] IS NULL OR " +
+                "([Status] = 5 AND [ClosureType] IN (1, 2))");
+        });
+
         builder.Property(t => t.TicketNumber)
             .IsRequired()
             .HasMaxLength(20);
@@ -28,6 +44,14 @@ public class TicketConfiguration
 
         builder.Property(t => t.Status)
             .HasConversion<int>();
+
+        builder.Property(t => t.ClosureType)
+            .HasConversion<int>()
+            .IsRequired(false);
+
+        builder.Property(t => t.HandoverCount)
+            .IsRequired()
+            .HasDefaultValue(0);
 
         builder.Property(t => t.CreatedById)
             .IsRequired()

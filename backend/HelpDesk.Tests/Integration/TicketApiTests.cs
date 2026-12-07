@@ -274,7 +274,7 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         await AssertRejectedUnchangedAsync(
             customer,
             updated,
-            new { priorityId = 1, status = "Open" },
+            new { priorityId = 1, status = "InProgress" },
             HttpStatusCode.Forbidden,
             "Customers cannot change ticket status or assignment.");
 
@@ -286,8 +286,8 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             "Customers cannot change ticket status or assignment."); await AssertRejectedUnchangedAsync(customer, updated, new Dictionary<string, object>(), HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(customer, updated, new { title = "   " }, HttpStatusCode.BadRequest);
 
-        var opened = await UpdateTicketAsync(agent, updated, new { status = "Open" });
-        Assert.Equal(TicketStatus.Open, opened.Status);
+        var opened = await UpdateTicketAsync(agent, updated, new { status = "InProgress" });
+        Assert.Equal(TicketStatus.InProgress, opened.Status);
         await AssertRejectedUnchangedAsync(customer, opened, new { title = "Too late" }, HttpStatusCode.Conflict);
     }
 
@@ -318,8 +318,8 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         await AssertRejectedUnchangedAsync(staff, ticket, new { priorityId = 2147483647 }, HttpStatusCode.BadRequest);
 
         var updated = await UpdateTicketAsync(staff, ticket,
-            new { status = "Open", categoryId = 1, priorityId = 4, assignedToId = _fixture.UserId(Agent) });
-        Assert.Equal(TicketStatus.Open, updated.Status);
+            new { status = "InProgress", categoryId = 1, priorityId = 4, assignedToId = _fixture.UserId(Agent) });
+        Assert.Equal(TicketStatus.InProgress, updated.Status);
         Assert.Equal(1, updated.CategoryId);
         Assert.Equal(4, updated.PriorityId);
         Assert.Equal(_fixture.UserId(Agent), updated.AssignedToId);
@@ -381,7 +381,7 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
                      agentDb,
                     new SqlServerTicketNumberGenerator(agentDb));
             var result = await agentService.UpdateAsync(ticket.Id,
-                new UpdateTicketRequestDto(Status: TicketStatus.Open, RowVersion: ticket.RowVersion),
+                new UpdateTicketRequestDto(Status: TicketStatus.InProgress, RowVersion: ticket.RowVersion),
                 new TicketCaller(_fixture.UserId(Agent), AppRoles.Agent), cancellationToken);
             Assert.Equal(TicketResultStatus.Success, result.Status);
         });
@@ -400,7 +400,7 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Empty(customerDb.ChangeTracker.Entries<Ticket>());
         await using var verificationDb = _fixture.CreateDbContext();
         var stored = await verificationDb.Tickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
-        Assert.Equal(TicketStatus.Open, stored.Status);
+        Assert.Equal(TicketStatus.InProgress, stored.Status);
         Assert.Equal(ticket.Title, stored.Title);
         Assert.Equal(8, stored.RowVersion.Length);
         Assert.False(beforeVersion.SequenceEqual(stored.RowVersion));
@@ -458,8 +458,19 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Equal("New", json.RootElement.GetProperty("status").GetString());
         await AssertRejectedUnchangedAsync(agent, ticket, new { status = 2 }, HttpStatusCode.BadRequest);
         await AssertRejectedUnchangedAsync(agent, ticket, new { status = "Unknown" }, HttpStatusCode.BadRequest);
-        var updated = await UpdateTicketAsync(agent, ticket, new { status = "Open" });
-        Assert.Equal(TicketStatus.Open, updated.Status);
+        await AssertRejectedUnchangedAsync(
+             agent,
+             ticket,
+            new { status = "Open" },
+            HttpStatusCode.BadRequest);
+
+        await AssertRejectedUnchangedAsync(
+            agent,
+            ticket,
+            new { status = "Pending" },
+            HttpStatusCode.BadRequest);
+        var updated = await UpdateTicketAsync(agent, ticket, new { status = "InProgress" });
+        Assert.Equal(TicketStatus.InProgress, updated.Status);
     }
 
     private static object ValidCreate() => new
