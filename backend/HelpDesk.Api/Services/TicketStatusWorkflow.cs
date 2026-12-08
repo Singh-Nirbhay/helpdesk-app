@@ -44,4 +44,35 @@ public static class TicketStatusWorkflow
             _ => false
         };
     }
+
+    public static bool CanTransitionViaPatch(
+        TicketStatus currentStatus,
+        TicketStatus targetStatus)
+        => CanTransition(
+            TicketWorkflowAction.StartWork,
+            currentStatus,
+            targetStatus);
+
+    public static string? GetPatchRejectionReason(
+        TicketStatus currentStatus,
+        TicketStatus targetStatus)
+    {
+        if (CanTransitionViaPatch(currentStatus, targetStatus))
+            return null;
+
+        return targetStatus switch
+        {
+            TicketStatus.Resolved =>
+                "Tickets must be resolved through a Resolution Passport.",
+
+            TicketStatus.Closed =>
+                "Tickets cannot be closed directly without the Resolution Passport workflow.",
+
+            TicketStatus.Reopened =>
+                "Tickets must be reopened through the Resolution Passport workflow.",
+
+            _ =>
+                $"Transition from {currentStatus} to {targetStatus} is not allowed."
+        };
+    }
 }

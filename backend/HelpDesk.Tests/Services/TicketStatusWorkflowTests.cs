@@ -116,4 +116,53 @@ public sealed class TicketStatusWorkflowTests
 
         Assert.False(result);
     }
+
+
+    [Theory]
+    [InlineData(TicketStatus.New, TicketStatus.InProgress, true)]
+    [InlineData(TicketStatus.Reopened, TicketStatus.InProgress, true)]
+    [InlineData(TicketStatus.InProgress, TicketStatus.Resolved, false)]
+    [InlineData(TicketStatus.Resolved, TicketStatus.Closed, false)]
+    [InlineData(TicketStatus.Resolved, TicketStatus.Reopened, false)]
+    [InlineData(TicketStatus.Closed, TicketStatus.InProgress, false)]
+    [InlineData(TicketStatus.InProgress, TicketStatus.InProgress, false)]
+    [InlineData(TicketStatus.New, (TicketStatus)3, false)]
+    public void Patch_helpers_enforce_workflow_rules(
+    TicketStatus currentStatus,
+    TicketStatus targetStatus,
+    bool expected)
+    {
+        var allowed = TicketStatusWorkflow.CanTransitionViaPatch(
+            currentStatus,
+            targetStatus);
+
+        var rejectionReason =
+            TicketStatusWorkflow.GetPatchRejectionReason(
+                currentStatus,
+                targetStatus);
+
+        Assert.Equal(expected, allowed);
+
+        if (expected)
+        {
+            Assert.Null(rejectionReason);
+        }
+        else
+        {
+            Assert.False(string.IsNullOrWhiteSpace(rejectionReason));
+        }
+    }
+
+    [Fact]
+    public void Patch_resolution_rejection_explains_required_workflow()
+    {
+        var reason = TicketStatusWorkflow.GetPatchRejectionReason(
+            TicketStatus.InProgress,
+            TicketStatus.Resolved);
+
+        Assert.Equal(
+            "Tickets must be resolved through a Resolution Passport.",
+            reason);
+    }
+
 }

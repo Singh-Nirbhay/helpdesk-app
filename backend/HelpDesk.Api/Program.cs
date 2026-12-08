@@ -58,8 +58,20 @@ builder.Services.AddControllers(options =>
 })
 .AddJsonOptions(options =>
 {
-    options.JsonSerializerOptions.Converters.Add(
+    var converters = options.JsonSerializerOptions.Converters;
+
+    converters.Add(
         new JsonStringEnumConverter<TicketStatus>(
+            namingPolicy: null,
+            allowIntegerValues: false));
+
+    converters.Add(
+        new JsonStringEnumConverter<ClosureType>(
+            namingPolicy: null,
+            allowIntegerValues: false));
+
+    converters.Add(
+        new JsonStringEnumConverter<TicketAuditEventType>(
             namingPolicy: null,
             allowIntegerValues: false));
 });
