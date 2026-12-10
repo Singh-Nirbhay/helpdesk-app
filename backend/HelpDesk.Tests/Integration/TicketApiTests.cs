@@ -69,14 +69,46 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
     [Fact]
     public async Task Anonymous_caller_cannot_access_any_ticket_endpoint()
     {
-        using var client = await _fixture.AnonymousClientAsync();
-        using var list = await client.GetAsync(Tickets);
-        using var detail = await client.GetAsync($"{Tickets}/1");
-        using var create = await client.PostAsJsonAsync(Tickets, ValidCreate());
-        using var update = await client.PatchAsJsonAsync($"{Tickets}/1", new { title = "Changed" });
+        using var client =
+            await _fixture.AnonymousClientAsync();
 
-        Assert.All(new[] { list, detail, create, update },
-            response => Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode));
+        using var list = await client.GetAsync(Tickets);
+
+        using var detail = await client.GetAsync(
+            $"{Tickets}/1");
+
+        using var create = await client.PostAsJsonAsync(
+            Tickets, ValidCreate());
+
+        using var update = await client.PatchAsJsonAsync(
+            $"{Tickets}/1",
+            new { title = "Changed" });
+
+        using var handover = await client.PostAsJsonAsync(
+            $"{Tickets}/1/handover",
+            new
+            {
+                toUserId = _fixture.UserId(Agent),
+                reason = "Initial assignment",
+                rowVersion = "AAAAAAAAAAA="
+            });
+
+        using var timeline = await client.GetAsync(
+            $"{Tickets}/1/timeline");
+
+        Assert.All(
+            new[]
+            {
+            list,
+            detail,
+            create,
+            update,
+            handover,
+            timeline
+            },
+            response => Assert.Equal(
+                HttpStatusCode.Unauthorized,
+                response.StatusCode));
     }
 
     [Theory]

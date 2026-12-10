@@ -173,17 +173,35 @@ builder.Services.AddAuthorization();
 
 
 //application service
-builder.Services.AddScoped<ILookupService, LookupService>();
-builder.Services.AddScoped<IAuthService, AuthService>();
-builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddScoped<
+    ILookupService,
+    LookupService>();
+
+builder.Services.AddScoped<
+    IAuthService,
+    AuthService>();
+builder.Services.AddSingleton<
+    TimeProvider>(TimeProvider.System);
 
 builder.Services.AddScoped<
     ITicketNumberGenerator,
     SqlServerTicketNumberGenerator>();
 
-builder.Services.AddScoped<ITicketAuditRecorder, TicketAuditRecorder>();
+builder.Services.AddScoped<
+    ITicketAuditRecorder,
+    TicketAuditRecorder>();
 
-builder.Services.AddScoped<ITicketService, TicketService>();
+builder.Services.AddScoped<
+    ITicketService,
+    TicketService>();
+
+builder.Services.AddScoped<
+    ITicketHandoverService,
+    TicketHandoverService>();
+
+builder.Services.AddScoped<
+    ITicketTimelineService,
+    TicketTimelineService>();
 
 //Registering the option pattern
 builder.Services.AddOptions<JwtOptions>()

@@ -16,10 +16,17 @@ namespace HelpDesk.Api.Controllers;
 public sealed class TicketsController : ControllerBase
 {
     private readonly ITicketService _ticketService;
+    private readonly ITicketHandoverService _handoverService;
+    private readonly ITicketTimelineService _timelineService;
 
-    public TicketsController(ITicketService ticketService)
+    public TicketsController(
+        ITicketService ticketService,
+        ITicketHandoverService handoverService,
+        ITicketTimelineService timelineService)
     {
         _ticketService = ticketService;
+        _handoverService = handoverService;
+        _timelineService = timelineService;
     }
 
     [HttpPost]
@@ -108,6 +115,61 @@ public sealed class TicketsController : ControllerBase
 
         var result = await _ticketService.UpdateAsync(
             id, request, caller, cancellationToken);
+
+        return ToActionResult(result);
+    }
+
+    [HttpPost("{id:int}/handover")]
+    [Authorize(Roles =
+    $"{AppRoles.Agent},{AppRoles.Manager},{AppRoles.Admin}")]
+    [ProducesResponseType(
+    typeof(TicketHandoverDto),
+    StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TicketHandoverDto>> Handover(
+    int id,
+    [FromBody] HandoverTicketRequestDto request,
+    CancellationToken cancellationToken)
+    {
+        var caller = GetCaller();
+
+        if (caller is null)
+        {
+            return Forbid();
+        }
+
+        var result = await _handoverService.HandoverAsync(
+            id,
+            request,
+            caller,
+            cancellationToken);
+
+        return ToActionResult(result);
+    }
+
+    [HttpGet("{id:int}/timeline")]
+    [ProducesResponseType(
+    typeof(IReadOnlyList<TicketAuditEventDto>),
+    StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<TicketAuditEventDto>>>
+    GetTimeline(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var caller = GetCaller();
+
+        if (caller is null)
+        {
+            return Forbid();
+        }
+
+        var result = await _timelineService.GetTimelineAsync(
+            id,
+            caller,
+            cancellationToken);
 
         return ToActionResult(result);
     }
