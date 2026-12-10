@@ -1807,6 +1807,234 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             storedHandover.OccurredAt);
     }
 
+
+    [Theory]
+    [InlineData(Customer, null)]
+    [InlineData(Agent, ClosureType.CustomerVerified)]
+    [InlineData(Manager, ClosureType.ClosedWithoutVerification)]
+    [InlineData(Admin, ClosureType.CustomerVerified)]
+    public async Task Patch_closed_ticket_rejects_edits_and_preserves_history(
+    string callerKey,
+    ClosureType? closureType)
+    {
+        // Arrange
+        using var owner = await _fixture.LoginAsync(Customer);
+        using var caller = await _fixture.LoginAsync(callerKey);
+
+        var before = await CreateClosedTicketFixtureAsync(
+            owner, closureType);
+
+        var historyBefore = await ReadHistoryIdsAsync(before.Id);
+
+        var auditBefore = await ReadAuditSnapshotAsync(before.Id);
+
+        Assert.Single(historyBefore.HandoverIds);
+        Assert.Equal(2, auditBefore.Length);
+
+        object[] payloads =
+        {
+        new { priorityId = 4 },
+
+        new
+        {
+            title = "Rejected closed-ticket title",
+            description = "Rejected closed-ticket description"
+        },
+
+        new
+        {
+            priorityId = 4,
+            status = "InProgress"
+        },
+
+        new { priorityId = before.PriorityId },
+
+        new { status = "Closed" }
+    };
+
+        // Act and assert
+        foreach (var payload in payloads)
+        {
+            using var response = await caller.PatchAsJsonAsync(
+                $"{Tickets}/{before.Id}",
+                WithRowVersion(payload, before.RowVersion));
+
+            using var problem = await ReadProblemResponseAsync(
+                response,
+                HttpStatusCode.Conflict);
+
+            Assert.Equal(
+                "Closed tickets cannot be modified.",
+                problem.RootElement
+                    .GetProperty("detail")
+                    .GetString());
+
+            Assert.Equal(
+                before,
+                await ReadTicketAsync(owner, before.Id));
+        }
+
+        // Verify that historical records remain unchanged.
+        var historyAfter = await ReadHistoryIdsAsync(before.Id);
+
+        Assert.Equal(
+            historyBefore.HandoverIds,
+            historyAfter.HandoverIds);
+
+        Assert.Equal(
+            historyBefore.AuditIds,
+            historyAfter.AuditIds);
+
+        Assert.Equal(
+            auditBefore,
+            await ReadAuditSnapshotAsync(before.Id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Update_advances_native_row_version_when_clock_is_frozen(
+    bool startWork)
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+
+        var before = await CreateTicketAsync(customer);
+
+        await using var context = _fixture.CreateDbContext();
+
+        var service = new TicketService(
+            context,
+            new SqlServerTicketNumberGenerator(context),
+            new FrozenTicketTimeProvider(before.UpdatedAt),
+            new TicketAuditRecorder(context));
+
+        var caller = new TicketCaller(
+            _fixture.UserId(Agent),
+            AppRoles.Agent);
+
+        var request = startWork
+            ? new UpdateTicketRequestDto(
+                Status: TicketStatus.InProgress,
+                RowVersion: before.RowVersion)
+            : new UpdateTicketRequestDto(
+                PriorityId: 4,
+                RowVersion: before.RowVersion);
+
+        var saveCalls = 0;
+
+        context.SavingChanges += (_, _) => saveCalls++;
+
+        // Act
+        var result = await service.UpdateAsync(
+            before.Id,
+            request,
+            caller,
+            CancellationToken.None);
+
+        // Assert: a real mutation occurred.
+        Assert.Equal(
+            TicketResultStatus.Success,
+            result.Status);
+
+        var updated = Assert.IsType<TicketDetailDto>(
+            result.Value);
+
+        Assert.Equal(1, saveCalls);
+
+        // The business timestamp must remain unchanged.
+        Assert.Equal(
+            before.UpdatedAt,
+            updated.UpdatedAt);
+
+        // Native SQL Server RowVersion must still advance.
+        Assert.NotEqual(
+            before.RowVersion,
+            updated.RowVersion);
+
+        Assert.Equal(
+            8,
+            Convert.FromBase64String(updated.RowVersion).Length);
+
+        await using var verification =
+            _fixture.CreateDbContext();
+
+        TicketDetailDto expected;
+
+        if (startWork)
+        {
+            expected = before with
+            {
+                Status = TicketStatus.InProgress,
+                RowVersion = updated.RowVersion
+            };
+        }
+        else
+        {
+            var priorityName = await verification.Priorities
+                .Where(p => p.Id == 4)
+                .Select(p => p.Name)
+                .SingleAsync();
+
+            expected = before with
+            {
+                PriorityId = 4,
+                PriorityName = priorityName,
+                RowVersion = updated.RowVersion
+            };
+        }
+
+        Assert.Equal(expected, updated);
+
+        Assert.Equal(
+            expected,
+            await ReadTicketAsync(customer, before.Id));
+
+        var stored = await verification.Tickets
+            .AsNoTracking()
+            .SingleAsync(t => t.Id == before.Id);
+
+        Assert.Equal(
+            updated.RowVersion,
+            Convert.ToBase64String(stored.RowVersion));
+
+        Assert.Equal(before.UpdatedAt, stored.UpdatedAt);
+
+        // Verify the corresponding audit history.
+        var auditEvents = await ReadAuditSnapshotAsync(before.Id);
+
+        Assert.Equal(2, auditEvents.Length);
+
+        var auditEvent = Assert.Single(
+            auditEvents,
+            e => e.EventType != TicketAuditEventType.TicketCreated);
+
+        var expectedEventType = startWork
+            ? TicketAuditEventType.StatusChanged
+            : TicketAuditEventType.MetadataChanged;
+
+        Assert.Equal(expectedEventType, auditEvent.EventType);
+
+        Assert.Equal(
+            startWork ? "Status" : "Priority",
+            auditEvent.FieldName);
+
+        Assert.Equal(
+            startWork ? "New" : before.PriorityName,
+            auditEvent.OldValue);
+
+        Assert.Equal(
+            startWork ? "InProgress" : expected.PriorityName,
+            auditEvent.NewValue);
+
+        Assert.Equal(before.UpdatedAt, auditEvent.OccurredAt);
+        Assert.Equal("Test agent", auditEvent.ActorName);
+        Assert.Equal(AppRoles.Agent, auditEvent.ActorRole);
+        Assert.True(auditEvent.IsPublic);
+
+        Assert.False(context.ChangeTracker.HasChanges());
+    }
+
     private static object ValidCreate() => new
     {
         title = $"Integration ticket {Guid.NewGuid():N}",
@@ -1944,6 +2172,51 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         await db.SaveChangesAsync();
 
         return ticket.Id;
+    }
+
+    private async Task<TicketDetailDto> CreateClosedTicketFixtureAsync(
+    HttpClient owner,
+    ClosureType? closureType)
+    {
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        var original = await CreateTicketAsync(owner);
+
+        // Create legitimate ownership and audit history first.
+        var initial = await HandoverTicketAsync(
+            manager,
+            original,
+            _fixture.UserId(Agent));
+
+        // Establish a controlled closed-ticket state.
+        await using (var setup = _fixture.CreateDbContext())
+        {
+            var ticket = await setup.Tickets
+                .SingleAsync(t => t.Id == original.Id);
+
+            ticket.Status = TicketStatus.Closed;
+            ticket.ClosureType = closureType;
+
+            await setup.SaveChangesAsync();
+        }
+
+        var closed = await ReadTicketAsync(
+            owner, original.Id);
+
+        Assert.Equal(TicketStatus.Closed, closed.Status);
+        Assert.Equal(closureType, closed.ClosureType);
+
+        Assert.Equal(
+            initial.Ticket.AssignedToId,
+            closed.AssignedToId);
+
+        Assert.Equal(0, closed.HandoverCount);
+
+        Assert.NotEqual(
+            initial.Ticket.RowVersion,
+            closed.RowVersion);
+
+        return closed;
     }
 
     private async Task<long> InsertTimelineAuditAsync(
@@ -2371,7 +2644,12 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         }
     }
 
-
+    private sealed class FrozenTicketTimeProvider(
+    DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+            => utcNow;
+    }
 
     private sealed class BeforeFirstSaveInterceptor(Func<CancellationToken, Task> beforeSave) : SaveChangesInterceptor
     {
@@ -2568,6 +2846,54 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
 
         Assert.False(errors.TryGetProperty("Title", out _));
         Assert.False(errors.TryGetProperty("CategoryId", out _));
+    }
+
+    [Fact]
+    public async Task Patch_closed_ticket_does_not_disclose_state_to_other_customer()
+    {
+        using var owner = await _fixture.LoginAsync(Customer);
+        using var other = await _fixture.LoginAsync(OtherCustomer);
+
+        var before = await CreateClosedTicketFixtureAsync(
+            owner,
+            ClosureType.CustomerVerified);
+
+        var payload = new
+        {
+            title = "Unauthorized closed-ticket edit",
+            rowVersion = before.RowVersion
+        };
+
+        using var hiddenResponse = await other.PatchAsJsonAsync(
+            $"{Tickets}/{before.Id}",
+            payload);
+
+        using var missingResponse = await other.PatchAsJsonAsync(
+            $"{Tickets}/{int.MaxValue}",
+            payload);
+
+        using var hiddenProblem = await ReadProblemResponseAsync(
+            hiddenResponse,
+            HttpStatusCode.NotFound);
+
+        using var missingProblem = await ReadProblemResponseAsync(
+            missingResponse,
+            HttpStatusCode.NotFound);
+
+        var hiddenDetail = hiddenProblem.RootElement
+            .GetProperty("detail")
+            .GetString();
+
+        var missingDetail = missingProblem.RootElement
+            .GetProperty("detail")
+            .GetString();
+
+        Assert.Equal("Ticket not found.", hiddenDetail);
+        Assert.Equal(missingDetail, hiddenDetail);
+
+        Assert.Equal(
+            before,
+            await ReadTicketAsync(owner, before.Id));
     }
 
     [Fact]

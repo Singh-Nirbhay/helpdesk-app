@@ -136,6 +136,12 @@ public sealed class TicketService : ITicketService
                 "Ticket not found.");
         }
 
+        if (ticket.Status == TicketStatus.Closed)
+        {
+            return TicketResult<TicketDetailDto>.Conflict(
+                "Closed tickets cannot be modified.");
+        }
+
         if (IsCustomerEditingNonNewTicket(ticket, caller))
         {
             return TicketResult<TicketDetailDto>.Conflict(
@@ -694,10 +700,6 @@ public sealed class TicketService : ITicketService
                 cancellationToken);
 
             ApplyTicketChanges(ticket, changes, now);
-
-            _context.Entry(ticket)
-                .Property(t => t.UpdatedAt)
-                .IsModified = true;
 
             await _context.SaveChangesAsync(cancellationToken);
         }

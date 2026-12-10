@@ -187,20 +187,50 @@ public sealed class TicketServiceTests
         Assert.Equal(missing.Error, result.Error);
     }
 
-    [Fact]
-    public async Task Update_other_customers_ticket_is_not_found()
+    [Theory]
+    [InlineData(TicketStatus.New)]
+    [InlineData(TicketStatus.Closed)]
+    public async Task Update_other_customers_ticket_is_not_found(
+    TicketStatus status)
     {
         using var factory = new TestDbContextFactory();
-        var other = await factory.SeedTicketAsync(createdById: Customer2Id);
+
+        var other = await factory.SeedTicketAsync(
+            createdById: Customer2Id,
+            status: status);
+
         await using var context = factory.CreateContext();
-        var service = CreateService(context, UnusedGenerator());
+
+        var service = CreateService(
+            context,
+            UnusedGenerator());
+
         var request = new UpdateTicketRequestDto(
-            Title: "Unauthorized edit", RowVersion: VersionOf(other));
+            Title: "Unauthorized edit",
+            RowVersion: VersionOf(other));
 
-        var result = await service.UpdateAsync(other.Id, request, Customer, Ct);
+        var result = await service.UpdateAsync(
+            other.Id,
+            request,
+            Customer,
+            Ct);
 
-        Assert.Equal(TicketResultStatus.NotFound, result.Status);
+        Assert.Equal(
+            TicketResultStatus.NotFound,
+            result.Status);
+
+        Assert.Equal(
+            "Ticket not found.",
+            result.Error);
+
         Assert.Null(result.Value);
+
+        Assert.Empty(
+            context.ChangeTracker.Entries<Ticket>());
+
+        Assert.False(
+            context.ChangeTracker.HasChanges());
+
         await AssertUnchangedAsync(factory, other);
     }
 
@@ -254,6 +284,118 @@ public sealed class TicketServiceTests
         Assert.Equal(TicketResultStatus.Conflict, result.Status);
         Assert.Null(result.Value);
         await AssertUnchangedAsync(factory, ticket);
+    }
+
+    [Theory]
+    [InlineData(Customer1Id, AppRoles.Customer)]
+    [InlineData(AgentId, AppRoles.Agent)]
+    [InlineData(ManagerId, AppRoles.Manager)]
+    [InlineData(AdminId, AppRoles.Admin)]
+    public async Task Update_closed_ticket_rejects_every_patch_without_saving(
+    string userId,
+    string role)
+    {
+        // Arrange
+        using var factory = new TestDbContextFactory();
+
+        var ticket = await factory.SeedTicketAsync(
+            status: TicketStatus.Closed,
+            createdAt: FixedTime.AddMinutes(-10));
+
+        await using var context = factory.CreateContext();
+
+        var service = CreateService(
+            context,
+            UnusedGenerator());
+
+        var caller = new TicketCaller(userId, role);
+
+        var before = Assert.IsType<TicketDetailDto>(
+            (await service.GetByIdAsync(
+                ticket.Id, caller, Ct)).Value);
+
+        var requests = new[]
+        {
+        // Actual classification change.
+        new UpdateTicketRequestDto(
+            PriorityId: AlternatePriorityId,
+            RowVersion: before.RowVersion),
+
+        // Actual content change.
+        new UpdateTicketRequestDto(
+            Title: "Rejected title",
+            Description: "Rejected description",
+            RowVersion: before.RowVersion),
+
+        // Combined metadata and workflow mutation.
+        new UpdateTicketRequestDto(
+            PriorityId: AlternatePriorityId,
+            Status: TicketStatus.InProgress,
+            RowVersion: before.RowVersion),
+
+        // Classification no-op.
+        new UpdateTicketRequestDto(
+            PriorityId: before.PriorityId,
+            RowVersion: before.RowVersion),
+
+        // Status no-op.
+        new UpdateTicketRequestDto(
+            Status: TicketStatus.Closed,
+            RowVersion: before.RowVersion)
+    };
+
+        var saveCalls = 0;
+
+        context.SavingChanges += (_, _) => saveCalls++;
+
+        // Act and assert
+        foreach (var request in requests)
+        {
+            var result = await service.UpdateAsync(
+                ticket.Id,
+                request,
+                caller,
+                Ct);
+
+            Assert.Equal(
+                TicketResultStatus.Conflict,
+                result.Status);
+
+            Assert.Equal(
+                "Closed tickets cannot be modified.",
+                result.Error);
+
+            Assert.Null(result.Value);
+
+            Assert.False(
+                context.ChangeTracker.HasChanges());
+        }
+
+        // None of the rejected commands may enter persistence.
+        Assert.Equal(0, saveCalls);
+
+        Assert.Empty(
+            context.ChangeTracker.Entries<TicketAuditEvent>());
+
+        Assert.Empty(
+            context.ChangeTracker.Entries<TicketHandover>());
+
+        await AssertUnchangedAsync(factory, ticket);
+
+        // Verify the complete persisted representation.
+        var after = Assert.IsType<TicketDetailDto>(
+            (await service.GetByIdAsync(
+                ticket.Id, caller, Ct)).Value);
+
+        Assert.Equal(before, after);
+
+        await using var verification = factory.CreateContext();
+
+        Assert.False(await verification.TicketAuditEvents
+            .AnyAsync(e => e.TicketId == ticket.Id, Ct));
+
+        Assert.False(await verification.TicketHandovers
+            .AnyAsync(h => h.TicketId == ticket.Id, Ct));
     }
 
     [Fact]
@@ -691,8 +833,6 @@ public sealed class TicketServiceTests
     TicketStatus.Resolved, TicketStatus.Closed)]
     [InlineData(ManagerId, AppRoles.Manager,
     TicketStatus.Resolved, TicketStatus.Reopened)]
-    [InlineData(AdminId, AppRoles.Admin,
-    TicketStatus.Closed, TicketStatus.InProgress)]
     [InlineData(AdminId, AppRoles.Admin,
     TicketStatus.New, TicketStatus.Resolved)]
     [InlineData(AdminId, AppRoles.Admin,
