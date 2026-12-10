@@ -16,6 +16,8 @@ using HelpDesk.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
+using HelpDesk.Api.Data;
+using Microsoft.Data.SqlClient;
 using static HelpDesk.Tests.Integration.TicketTestFixture;
 
 namespace HelpDesk.Tests.Integration;
@@ -1446,6 +1448,365 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             root.GetProperty("detail").GetString());
     }
 
+    [Theory]
+    // Winning command, losing command
+    [InlineData(true, true)]   // Handover vs handover
+    [InlineData(false, true)]  // PATCH vs handover
+    [InlineData(true, false)]  // Handover vs PATCH
+    public async Task Competing_ticket_commands_preserve_only_winning_changes(
+    bool winningCommandIsHandover,
+    bool losingCommandIsHandover)
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        var original = await CreateTicketAsync(customer);
+
+        // Start with a genuinely assigned ticket and existing history.
+        var initial = await HandoverTicketAsync(
+            manager,
+            original,
+            _fixture.UserId(Agent));
+
+        var before = initial.Ticket;
+
+        Assert.Equal(TicketStatus.New, before.Status);
+        Assert.Equal(_fixture.UserId(Agent), before.AssignedToId);
+        Assert.Equal(0, before.HandoverCount);
+
+        var auditBefore = await ReadAuditSnapshotAsync(before.Id);
+
+        var historyBefore = await ReadHistoryIdsAsync(before.Id);
+
+        Assert.Equal(2, auditBefore.Length);
+        Assert.Single(historyBefore.HandoverIds);
+
+        TicketDetailDto? winningTicket = null;
+        TicketHandoverDto? winningHandover = null;
+
+        // Execute the winning command after the losing command
+        // has already passed authorization and validation.
+        var interceptor = new BeforeFirstSaveInterceptor(async _ =>
+        {
+            if (winningCommandIsHandover)
+            {
+                winningHandover = await HandoverTicketAsync(
+                    manager,
+                    before,
+                    _fixture.UserId(Admin));
+
+                winningTicket = winningHandover.Ticket;
+            }
+            else
+            {
+                winningTicket = await UpdateTicketAsync(
+                    manager,
+                    before,
+                    new { status = "InProgress" });
+            }
+        });
+
+        await using var loserDb =
+            _fixture.CreateDbContext(interceptor);
+
+        var losingCaller = new TicketCaller(
+            _fixture.UserId(Agent),
+            AppRoles.Agent);
+
+        // Act: start the losing command.
+        if (losingCommandIsHandover)
+        {
+            var service = new TicketHandoverService(
+                loserDb,
+                TimeProvider.System,
+                new TicketAuditRecorder(loserDb));
+
+            var request = new HandoverTicketRequestDto(
+                ToUserId: _fixture.UserId(Manager),
+                Reason: "Rejected competing transfer",
+                RowVersion: before.RowVersion);
+
+            var result = await service.HandoverAsync(
+                before.Id,
+                request,
+                losingCaller,
+                CancellationToken.None);
+
+            AssertPersistenceConflict(result);
+        }
+        else
+        {
+            var service = new TicketService(
+                loserDb,
+                new SqlServerTicketNumberGenerator(loserDb),
+                TimeProvider.System,
+                new TicketAuditRecorder(loserDb));
+
+            var request = new UpdateTicketRequestDto(
+                PriorityId: 4,
+                RowVersion: before.RowVersion);
+
+            var result = await service.UpdateAsync(
+                before.Id,
+                request,
+                losingCaller,
+                CancellationToken.None);
+
+            AssertPersistenceConflict(result);
+        }
+
+        // Assert: the competing write actually occurred.
+        Assert.True(interceptor.Executed);
+
+        var winner = Assert.IsType<TicketDetailDto>(
+            winningTicket);
+
+        Assert.NotEqual(
+            before.RowVersion,
+            winner.RowVersion);
+
+        // Assert: failed command leaves no pending mutations.
+        await AssertFailedCommandCleanedUpAsync(loserDb);
+
+        // Assert: database state matches the winning response.
+        var persisted = await ReadTicketAsync(
+            customer, before.Id);
+
+        Assert.Equal(winner, persisted);
+
+        var historyAfter = await ReadHistoryIdsAsync(before.Id);
+
+        var auditAfter = await ReadAuditSnapshotAsync(before.Id);
+
+        // Preserve both existing audit records.
+        Assert.Equal(
+            auditBefore.OrderBy(e => e.Id).ToArray(),
+            auditAfter
+                .Where(e => historyBefore.AuditIds.Contains(e.Id))
+                .OrderBy(e => e.Id)
+                .ToArray());
+
+        // Exactly one new audit event must exist.
+        Assert.Equal(3, auditAfter.Length);
+
+        var winningAudit = Assert.Single(
+            auditAfter,
+            e => !historyBefore.AuditIds.Contains(e.Id));
+
+        Assert.Equal("Test manager", winningAudit.ActorName);
+        Assert.Equal(AppRoles.Manager, winningAudit.ActorRole);
+
+        Assert.DoesNotContain(
+            auditAfter,
+            e => e.Note == "Rejected competing transfer");
+
+        if (winningCommandIsHandover)
+        {
+            var transfer = Assert.IsType<TicketHandoverDto>(
+                winningHandover);
+
+            // Reuse our existing persisted-handover assertions.
+            await AssertPersistedHandoverAsync(
+                before,
+                transfer,
+                Manager,
+                AppRoles.Manager,
+                Admin,
+                expectedCount: 1);
+
+            Assert.Equal(
+                new[] { initial.Id, transfer.Id },
+                historyAfter.HandoverIds);
+
+            Assert.Equal(
+                TicketAuditEventType.AssignmentChanged,
+                winningAudit.EventType);
+
+            Assert.Equal("Test agent", winningAudit.OldValue);
+            Assert.Equal("Test admin", winningAudit.NewValue);
+        }
+        else
+        {
+            // Only the winning status transition may persist.
+            var expected = before with
+            {
+                Status = TicketStatus.InProgress,
+                UpdatedAt = winner.UpdatedAt,
+                RowVersion = winner.RowVersion
+            };
+
+            Assert.Equal(expected, persisted);
+
+            Assert.Equal(
+                historyBefore.HandoverIds,
+                historyAfter.HandoverIds);
+
+            Assert.Equal(
+                TicketAuditEventType.StatusChanged,
+                winningAudit.EventType);
+
+            Assert.Equal("Status", winningAudit.FieldName);
+            Assert.Equal("New", winningAudit.OldValue);
+            Assert.Equal("InProgress", winningAudit.NewValue);
+        }
+
+        Assert.Equal(
+            persisted.UpdatedAt,
+            winningAudit.OccurredAt);
+
+        Assert.True(winningAudit.IsPublic);
+
+        Assert.DoesNotContain(
+            auditAfter,
+            e => e.EventType == TicketAuditEventType.MetadataChanged);
+    }
+
+    [Theory]
+    [InlineData(true)]   // Handover
+    [InlineData(false)]  // PATCH
+    public async Task Failed_audit_insert_rolls_back_entire_ticket_command(
+    bool isHandover)
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        var original = await CreateTicketAsync(customer);
+
+        var initial = await HandoverTicketAsync(
+            manager,
+            original,
+            _fixture.UserId(Agent));
+
+        var before = initial.Ticket;
+
+        var historyBefore = await ReadHistoryIdsAsync(before.Id);
+
+        var auditBefore = await ReadAuditSnapshotAsync(before.Id);
+
+        Assert.Equal(0, before.HandoverCount);
+        Assert.Single(historyBefore.HandoverIds);
+        Assert.Equal(2, auditBefore.Length);
+
+        await using var context = _fixture.CreateDbContext();
+
+        var failingRecorder =
+            new InvalidActorAuditRecorder(context);
+
+        var caller = new TicketCaller(
+            _fixture.UserId(Agent),
+            AppRoles.Agent);
+
+        var saveAttempts = 0;
+
+        context.SavingChanges += (_, _) => saveAttempts++;
+
+        Func<Task> command;
+
+        if (isHandover)
+        {
+            var service = new TicketHandoverService(
+                context,
+                TimeProvider.System,
+                failingRecorder);
+
+            var request = new HandoverTicketRequestDto(
+                ToUserId: _fixture.UserId(Manager),
+                Reason: "Transfer requiring atomic persistence",
+                RowVersion: before.RowVersion);
+
+            command = () => service.HandoverAsync(
+                before.Id,
+                request,
+                caller,
+                CancellationToken.None);
+        }
+        else
+        {
+            var service = new TicketService(
+                context,
+                new SqlServerTicketNumberGenerator(context),
+                TimeProvider.System,
+                failingRecorder);
+
+            var request = new UpdateTicketRequestDto(
+                PriorityId: 4,
+                Status: TicketStatus.InProgress,
+                RowVersion: before.RowVersion);
+
+            command = () => service.UpdateAsync(
+                before.Id,
+                request,
+                caller,
+                CancellationToken.None);
+        }
+
+        // Act: SQL Server rejects the audit insertion.
+        var exception =
+            await Assert.ThrowsAsync<DbUpdateException>(command);
+
+        // Assert: this is a real SQL Server constraint failure.
+        var sqlException = Assert.IsType<SqlException>(
+            exception.InnerException);
+
+        Assert.Contains(
+            sqlException.Errors.Cast<SqlError>(),
+            error => error.Number == 547);
+
+        Assert.Equal(1, saveAttempts);
+
+        // Verify that rejected entities cannot be saved later.
+        await AssertFailedCommandCleanedUpAsync(context);
+
+        // Verify the complete persisted ticket representation.
+        var after = await ReadTicketAsync(
+            customer, before.Id);
+
+        Assert.Equal(before, after);
+
+        // Verify no history records were added or removed.
+        var historyAfter = await ReadHistoryIdsAsync(before.Id);
+
+        Assert.Equal(
+            historyBefore.HandoverIds,
+            historyAfter.HandoverIds);
+
+        Assert.Equal(
+            historyBefore.AuditIds,
+            historyAfter.AuditIds);
+
+        // Verify existing audit contents remain intact.
+        var auditAfter = await ReadAuditSnapshotAsync(before.Id);
+
+        Assert.Equal(auditBefore, auditAfter);
+
+        // Independently verify the original handover still exists.
+        await using var verification =
+            _fixture.CreateDbContext();
+
+        var storedHandover = await verification.TicketHandovers
+            .AsNoTracking()
+            .SingleAsync(h => h.Id == initial.Id);
+
+        Assert.Equal(before.Id, storedHandover.TicketId);
+        Assert.Null(storedHandover.FromUserId);
+
+        Assert.Equal(
+            initial.ToUserId,
+            storedHandover.ToUserId);
+
+        Assert.Equal(
+            initial.PerformedByUserId,
+            storedHandover.PerformedByUserId);
+
+        Assert.Equal(initial.Reason, storedHandover.Reason);
+
+        Assert.Equal(
+            initial.OccurredAt,
+            storedHandover.OccurredAt);
+    }
+
     private static object ValidCreate() => new
     {
         title = $"Integration ticket {Guid.NewGuid():N}",
@@ -1929,6 +2290,88 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             before,
             await ReadTicketAsync(client, before.Id));
     }
+
+    private static void AssertPersistenceConflict<T>(
+    TicketResult<T> result)
+    where T : class
+    {
+        Assert.Equal(
+            TicketResultStatus.Conflict,
+            result.Status);
+
+        Assert.Null(result.Value);
+
+        Assert.Equal(
+            "The ticket was modified by another user. "
+            + "Reload it and try again.",
+            result.Error);
+    }
+
+    private static async Task AssertFailedCommandCleanedUpAsync(
+    HelpDeskDbContext context)
+    {
+        Assert.Empty(
+            context.ChangeTracker.Entries<Ticket>());
+
+        Assert.Empty(
+            context.ChangeTracker.Entries<TicketHandover>());
+
+        Assert.Empty(
+            context.ChangeTracker.Entries<TicketAuditEvent>());
+
+        Assert.False(
+            context.ChangeTracker.HasChanges());
+
+        // A subsequent save must not persist any
+        // portion of the rejected command.
+        Assert.Equal(
+            0,
+            await context.SaveChangesAsync());
+    }
+
+    private sealed class InvalidActorAuditRecorder
+    : ITicketAuditRecorder
+    {
+        private readonly ITicketAuditRecorder _inner;
+
+        private readonly string _invalidActorId =
+            $"missing-actor-{Guid.NewGuid():N}";
+
+        public InvalidActorAuditRecorder(
+            HelpDeskDbContext context)
+        {
+            _inner = new TicketAuditRecorder(context);
+        }
+
+        public void Record(
+            Ticket ticket,
+            TicketAuditEventType eventType,
+            TicketCaller? actor,
+            DateTimeOffset occurredAt,
+            string? fieldName = null,
+            string? oldValue = null,
+            string? newValue = null,
+            string? note = null,
+            bool isPublic = false)
+        {
+            var invalidActor = new TicketCaller(
+                _invalidActorId,
+                actor?.Role ?? AppRoles.Agent);
+
+            _inner.Record(
+                ticket,
+                eventType,
+                invalidActor,
+                occurredAt,
+                fieldName,
+                oldValue,
+                newValue,
+                note,
+                isPublic);
+        }
+    }
+
+
 
     private sealed class BeforeFirstSaveInterceptor(Func<CancellationToken, Task> beforeSave) : SaveChangesInterceptor
     {
