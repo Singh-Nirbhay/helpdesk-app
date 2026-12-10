@@ -1026,6 +1026,426 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             validationField: expectedValidationField);
     }
 
+    [Fact]
+    public async Task Timeline_exposes_public_history_without_leaking_internal_data()
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var otherCustomer = await _fixture.LoginAsync(OtherCustomer);
+        using var agent = await _fixture.LoginAsync(Agent);
+        using var manager = await _fixture.LoginAsync(Manager);
+        using var admin = await _fixture.LoginAsync(Admin);
+
+        const string assignmentReason =
+            "Internal network allocation";
+
+        const string transferReason =
+            "Internal specialist escalation";
+
+        const string privateNote =
+            "Restricted investigation note";
+
+        const string privateOldValue =
+            "Private previous classification";
+
+        const string privateNewValue =
+            "Private updated classification";
+
+        var original = await CreateTicketAsync(customer);
+
+        var working = await UpdateTicketAsync(
+            agent,
+            original,
+            new
+            {
+                priorityId = 4,
+                status = "InProgress"
+            });
+
+        var initial = await HandoverTicketAsync(
+            manager,
+            working,
+            _fixture.UserId(Agent),
+            assignmentReason);
+
+        var transfer = await HandoverTicketAsync(
+            agent,
+            initial.Ticket,
+            _fixture.UserId(Manager),
+            transferReason);
+
+        var current = transfer.Ticket;
+
+        // Establish a private audit event.
+        var privateId = await InsertTimelineAuditAsync(
+            new TicketAuditEvent
+            {
+                TicketId = current.Id,
+                EventType = TicketAuditEventType.MetadataChanged,
+                ActorUserId = _fixture.UserId(Manager),
+                ActorRole = AppRoles.Manager,
+                FieldName = "InternalClassification",
+                OldValue = privateOldValue,
+                NewValue = privateNewValue,
+                Note = privateNote,
+                IsPublic = false,
+                OccurredAt = transfer.OccurredAt
+            });
+
+        // Establish an unrelated ticket with its own audit history.
+        var unrelated = await CreateTicketAsync(otherCustomer);
+
+        var historyBefore = await ReadHistoryIdsAsync(current.Id);
+
+        var auditBefore = await ReadAuditSnapshotAsync(current.Id);
+
+        // Verify the arranged history before testing visibility.
+        Assert.Equal(6, auditBefore.Length);
+        Assert.Equal(2, historyBefore.HandoverIds.Length);
+
+        var creation = Assert.Single(
+            auditBefore,
+            e => e.EventType == TicketAuditEventType.TicketCreated);
+
+        Assert.Equal("Test customer", creation.ActorName);
+        Assert.Equal(AppRoles.Customer, creation.ActorRole);
+        Assert.Equal("New", creation.NewValue);
+        Assert.True(creation.IsPublic);
+
+        var priority = Assert.Single(
+            auditBefore,
+            e => e.FieldName == "Priority");
+
+        Assert.Equal(
+            TicketAuditEventType.MetadataChanged,
+            priority.EventType);
+
+        Assert.Equal(original.PriorityName, priority.OldValue);
+        Assert.Equal(working.PriorityName, priority.NewValue);
+
+        var status = Assert.Single(
+            auditBefore,
+            e => e.EventType == TicketAuditEventType.StatusChanged);
+
+        Assert.Equal("New", status.OldValue);
+        Assert.Equal("InProgress", status.NewValue);
+        Assert.Equal("Test agent", status.ActorName);
+        Assert.Equal(AppRoles.Agent, status.ActorRole);
+
+        AssertAssignmentTimelineEvent(
+            auditBefore, initial, AppRoles.Manager);
+
+        AssertAssignmentTimelineEvent(
+            auditBefore, transfer, AppRoles.Agent);
+
+        // Act: retrieve the customer's timeline.
+        var (customerEvents, customerBody) =
+            await ReadTimelineAsync(customer, current.Id);
+
+        // Assert: customer receives exactly the public history.
+        var expectedCustomerEvents = auditBefore
+            .Where(e => e.IsPublic)
+            .Select(e =>
+                e.EventType == TicketAuditEventType.AssignmentChanged
+                    ? e with { Note = null }
+                    : e)
+            .ToArray();
+
+        Assert.Equal(5, customerEvents.Length);
+        Assert.Equal(expectedCustomerEvents, customerEvents);
+
+        Assert.All(customerEvents, e =>
+        {
+            Assert.True(e.IsPublic);
+            Assert.Equal(current.Id, e.TicketId);
+        });
+
+        Assert.DoesNotContain(
+            customerEvents, e => e.Id == privateId);
+
+        Assert.DoesNotContain(
+            customerEvents, e => e.TicketId == unrelated.Id);
+
+        // Verify privacy in the actual transmitted JSON.
+        Assert.DoesNotContain(assignmentReason, customerBody);
+        Assert.DoesNotContain(transferReason, customerBody);
+        Assert.DoesNotContain(privateNote, customerBody);
+        Assert.DoesNotContain(privateOldValue, customerBody);
+        Assert.DoesNotContain(privateNewValue, customerBody);
+        Assert.DoesNotContain("InternalClassification", customerBody);
+
+        // Act and assert: every staff role sees full history.
+        foreach (var staff in new[] { agent, manager, admin })
+        {
+            var (staffEvents, _) = await ReadTimelineAsync(
+                staff, current.Id);
+
+            Assert.Equal(auditBefore, staffEvents);
+
+            var privateEvent = Assert.Single(
+                staffEvents, e => e.Id == privateId);
+
+            Assert.False(privateEvent.IsPublic);
+            Assert.Equal(privateNote, privateEvent.Note);
+            Assert.Equal(privateOldValue, privateEvent.OldValue);
+            Assert.Equal(privateNewValue, privateEvent.NewValue);
+        }
+
+        // Assert: timeline reads did not mutate the ticket.
+        Assert.Equal(
+            current,
+            await ReadTicketAsync(customer, current.Id));
+
+        var historyAfter = await ReadHistoryIdsAsync(current.Id);
+
+        Assert.Equal(
+            historyBefore.HandoverIds,
+            historyAfter.HandoverIds);
+
+        Assert.Equal(
+            historyBefore.AuditIds,
+            historyAfter.AuditIds);
+
+        var auditAfter = await ReadAuditSnapshotAsync(current.Id);
+
+        Assert.Equal(auditBefore, auditAfter);
+    }
+
+    [Fact]
+    public async Task Timeline_orders_by_utc_instant_then_event_id()
+    {
+        using var agent = await _fixture.LoginAsync(Agent);
+
+        var ticketId = await SeedLegacyTicketAsync();
+
+        var referenceTime = new DateTimeOffset(
+            2026, 12, 10, 10, 0, 0, TimeSpan.Zero);
+
+        Task<long> AddEventAsync(
+            DateTimeOffset occurredAt,
+            string marker)
+        {
+            return InsertTimelineAuditAsync(
+                new TicketAuditEvent
+                {
+                    TicketId = ticketId,
+                    EventType = TicketAuditEventType.MetadataChanged,
+                    FieldName = "Title",
+                    NewValue = marker,
+                    IsPublic = true,
+                    OccurredAt = occurredAt
+                });
+        }
+
+        // Deliberately insert events out of chronological order.
+        var latest = await AddEventAsync(
+            referenceTime.AddMinutes(10),
+            "Latest event");
+
+        var firstAtSameTime = await AddEventAsync(
+            referenceTime,
+            "First tied event");
+
+        var secondAtSameTime = await AddEventAsync(
+            referenceTime.ToOffset(TimeSpan.FromMinutes(330)),
+            "Second tied event");
+
+        var earliest = await AddEventAsync(
+            referenceTime.AddMinutes(-10),
+            "Earliest event");
+
+        // Verify the intended identity ordering.
+        Assert.True(firstAtSameTime < secondAtSameTime);
+
+        // Act
+        var (events, _) = await ReadTimelineAsync(
+            agent, ticketId);
+
+        // Assert
+        Assert.Equal(
+            new[]
+            {
+            earliest,
+            firstAtSameTime,
+            secondAtSameTime,
+            latest
+            },
+            events.Select(e => e.Id).ToArray());
+
+        Assert.Equal(
+            referenceTime.AddMinutes(-10),
+            events[0].OccurredAt);
+
+        Assert.Equal(
+            referenceTime,
+            events[1].OccurredAt);
+
+        Assert.Equal(
+            events[1].OccurredAt,
+            events[2].OccurredAt);
+
+        Assert.Equal(
+            TimeSpan.FromMinutes(330),
+            events[2].OccurredAt.Offset);
+
+        Assert.Equal(
+            referenceTime.AddMinutes(10),
+            events[3].OccurredAt);
+
+        // System-generated events have no authenticated actor.
+        Assert.All(events, e =>
+        {
+            Assert.Null(e.ActorName);
+            Assert.Null(e.ActorRole);
+        });
+
+        // Repeated retrieval must preserve the same ordering.
+        var (repeated, _) = await ReadTimelineAsync(
+            agent, ticketId);
+
+        Assert.Equal(events, repeated);
+    }
+
+    [Fact]
+    public async Task Timeline_hides_another_customers_ticket()
+    {
+        using var owner = await _fixture.LoginAsync(Customer);
+        using var other = await _fixture.LoginAsync(OtherCustomer);
+
+        var ticket = await CreateTicketAsync(owner);
+
+        // Establish that the requested timeline genuinely exists.
+        var (ownerEvents, _) = await ReadTimelineAsync(
+            owner, ticket.Id);
+
+        var creation = Assert.Single(ownerEvents);
+
+        Assert.Equal(
+            TicketAuditEventType.TicketCreated,
+            creation.EventType);
+
+        // Another customer must not receive that timeline.
+        await AssertTimelineNotFoundAsync(
+            other, ticket.Id);
+
+        // Both inaccessible and nonexistent tickets use
+        // the same external error contract.
+        await AssertTimelineNotFoundAsync(
+            other, int.MaxValue);
+
+        Assert.Equal(
+            ticket,
+            await ReadTicketAsync(owner, ticket.Id));
+
+        var (after, _) = await ReadTimelineAsync(
+            owner, ticket.Id);
+
+        Assert.Equal(ownerEvents, after);
+    }
+
+    [Theory]
+    [InlineData(Agent)]
+    [InlineData(Manager)]
+    [InlineData(Admin)]
+    public async Task Timeline_missing_ticket_returns_not_found(
+    string callerKey)
+    {
+        using var caller = await _fixture.LoginAsync(callerKey);
+
+        await AssertTimelineNotFoundAsync(
+            caller, int.MaxValue);
+    }
+
+    [Theory]
+    [InlineData(Customer, false, 0)]
+    [InlineData(Agent, false, 0)]
+    [InlineData(Customer, true, 0)]
+    [InlineData(Agent, true, 1)]
+    public async Task Timeline_handles_empty_and_private_only_history(
+    string callerKey,
+    bool hasPrivateHistory,
+    int expectedCount)
+    {
+        using var owner = await _fixture.LoginAsync(Customer);
+        using var caller = await _fixture.LoginAsync(callerKey);
+
+        var ticketId = await SeedLegacyTicketAsync();
+
+        const string privateMarker =
+            "Restricted legacy investigation";
+
+        if (hasPrivateHistory)
+        {
+            await InsertTimelineAuditAsync(
+                new TicketAuditEvent
+                {
+                    TicketId = ticketId,
+                    EventType = TicketAuditEventType.MetadataChanged,
+                    ActorUserId = _fixture.UserId(Agent),
+                    ActorRole = AppRoles.Agent,
+                    FieldName = "InternalClassification",
+                    NewValue = privateMarker,
+                    Note = privateMarker,
+                    IsPublic = false,
+                    OccurredAt = DateTimeOffset.UtcNow
+                });
+        }
+
+        var before = await ReadTicketAsync(owner, ticketId);
+
+        var auditBefore = await ReadAuditSnapshotAsync(ticketId);
+
+        // Act
+        var (events, body) = await ReadTimelineAsync(
+            caller, ticketId);
+
+        // Assert
+        Assert.Equal(expectedCount, events.Length);
+
+        if (expectedCount == 0)
+        {
+            Assert.Empty(events);
+            Assert.Equal("[]", body.Trim());
+            Assert.DoesNotContain(privateMarker, body);
+        }
+        else
+        {
+            var auditEvent = Assert.Single(events);
+
+            Assert.False(auditEvent.IsPublic);
+            Assert.Equal(privateMarker, auditEvent.Note);
+            Assert.Equal(privateMarker, auditEvent.NewValue);
+
+            Assert.Equal(auditBefore, events);
+        }
+
+        Assert.Equal(
+            before,
+            await ReadTicketAsync(owner, ticketId));
+
+        Assert.Equal(
+            auditBefore,
+            await ReadAuditSnapshotAsync(ticketId));
+    }
+
+    private static async Task AssertTimelineNotFoundAsync(
+    HttpClient client,
+    int ticketId)
+    {
+        using var response = await client.GetAsync(
+            $"{Tickets}/{ticketId}/timeline");
+
+        using var problem = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.NotFound);
+
+        var root = problem.RootElement;
+
+        Assert.Equal(
+            "Ticket not found.",
+            root.GetProperty("detail").GetString());
+    }
+
     private static object ValidCreate() => new
     {
         title = $"Integration ticket {Guid.NewGuid():N}",
@@ -1054,6 +1474,127 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         using var response = await client.GetAsync($"{Tickets}/{id}");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await ReadDetailAsync(response);
+    }
+
+    private static async Task<(TicketAuditEventDto[] Events, string Body)>
+    ReadTimelineAsync(HttpClient client, int ticketId)
+    {
+        using var response = await client.GetAsync(
+            $"{Tickets}/{ticketId}/timeline");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(
+            "application/json",
+            response.Content.Headers.ContentType?.MediaType);
+
+        Assert.True(
+            response.Headers.CacheControl?.NoStore is true);
+
+        var body = await response.Content.ReadAsStringAsync();
+
+        var events = JsonSerializer.Deserialize<TicketAuditEventDto[]>(
+            body, TicketJsonOptions)
+            ?? throw new InvalidOperationException(
+                "Missing timeline response.");
+
+        using var document = JsonDocument.Parse(body);
+
+        Assert.Equal(
+            JsonValueKind.Array,
+            document.RootElement.ValueKind);
+
+        var index = 0;
+
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            var eventType = item.GetProperty("eventType");
+
+            Assert.Equal(JsonValueKind.String, eventType.ValueKind);
+
+            Assert.Equal(
+                events[index].EventType.ToString(),
+                eventType.GetString());
+
+            Assert.False(
+                item.TryGetProperty("actorUserId", out _));
+
+            index++;
+        }
+
+        return (events, body);
+    }
+
+    private async Task<TicketAuditEventDto[]> ReadAuditSnapshotAsync(
+    int ticketId)
+    {
+        await using var db = _fixture.CreateDbContext();
+
+        var records = await db.TicketAuditEvents
+            .AsNoTracking()
+            .Include(e => e.Actor)
+            .Where(e => e.TicketId == ticketId)
+            .ToListAsync();
+
+        return records
+            .OrderBy(e => e.OccurredAt)
+            .ThenBy(e => e.Id)
+            .Select(e => new TicketAuditEventDto(
+                e.Id,
+                e.TicketId,
+                e.EventType,
+                e.Actor?.FullName,
+                e.ActorRole,
+                e.FieldName,
+                e.OldValue,
+                e.NewValue,
+                e.Note,
+                e.IsPublic,
+                e.OccurredAt))
+            .ToArray();
+    }
+
+    private async Task<int> SeedLegacyTicketAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+
+        var generator = new SqlServerTicketNumberGenerator(db);
+
+        var ticketNumber = await generator.GenerateAsync(
+            CancellationToken.None);
+
+        var now = DateTimeOffset.UtcNow;
+
+        var ticket = new Ticket
+        {
+            TicketNumber = ticketNumber,
+            Title = "Legacy timeline test ticket",
+            Description = "Controlled integration test fixture.",
+            CategoryId = 2,
+            PriorityId = 3,
+            Status = TicketStatus.New,
+            CreatedById = _fixture.UserId(Customer),
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        db.Tickets.Add(ticket);
+
+        await db.SaveChangesAsync();
+
+        return ticket.Id;
+    }
+
+    private async Task<long> InsertTimelineAuditAsync(
+    TicketAuditEvent auditEvent)
+    {
+        await using var db = _fixture.CreateDbContext();
+
+        db.TicketAuditEvents.Add(auditEvent);
+
+        await db.SaveChangesAsync();
+
+        return auditEvent.Id;
     }
 
     private static async Task<TicketDetailDto> UpdateTicketAsync(
@@ -1125,6 +1666,45 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             .ToArrayAsync();
 
         return (handoverIds, auditIds);
+    }
+
+    private static void AssertAssignmentTimelineEvent(
+    IReadOnlyList<TicketAuditEventDto> events,
+    TicketHandoverDto handover,
+    string actorRole)
+    {
+        var auditEvent = Assert.Single(
+            events,
+            e => e.EventType == TicketAuditEventType.AssignmentChanged
+                && e.NewValue == handover.ToUserName);
+
+        Assert.Equal(
+            handover.Ticket.Id,
+            auditEvent.TicketId);
+
+        Assert.Equal(
+            handover.PerformedByUserName,
+            auditEvent.ActorName);
+
+        Assert.Equal(actorRole, auditEvent.ActorRole);
+
+        Assert.Equal("AssignedTo", auditEvent.FieldName);
+
+        Assert.Equal(
+            handover.FromUserName ?? "Unassigned",
+            auditEvent.OldValue);
+
+        Assert.Equal(
+            handover.ToUserName,
+            auditEvent.NewValue);
+
+        Assert.Equal(handover.Reason, auditEvent.Note);
+
+        Assert.Equal(
+            handover.OccurredAt,
+            auditEvent.OccurredAt);
+
+        Assert.True(auditEvent.IsPublic);
     }
 
     private async Task AssertHandoverRejectedAsync(
