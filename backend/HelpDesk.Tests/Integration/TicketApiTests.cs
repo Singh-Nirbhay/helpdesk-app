@@ -24,9 +24,23 @@ namespace HelpDesk.Tests.Integration;
 public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
 {
     private const string Tickets = "/api/tickets";
-    private static readonly JsonSerializerOptions TicketJsonOptions = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions TicketJsonOptions =
+    new(JsonSerializerDefaults.Web)
     {
-        Converters = { new JsonStringEnumConverter<TicketStatus>(namingPolicy: null, allowIntegerValues: false) }
+        Converters =
+        {
+            new JsonStringEnumConverter<TicketStatus>(
+                namingPolicy: null,
+                allowIntegerValues: false),
+
+            new JsonStringEnumConverter<ClosureType>(
+                namingPolicy: null,
+                allowIntegerValues: false),
+
+            new JsonStringEnumConverter<TicketAuditEventType>(
+                namingPolicy: null,
+                allowIntegerValues: false)
+        }
     };
     private readonly TicketTestFixture _fixture;
 
@@ -841,6 +855,177 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Equal(TicketStatus.InProgress, updated.Status);
     }
 
+    [Theory]
+    [InlineData(Manager, AppRoles.Manager)]
+    [InlineData(Admin, AppRoles.Admin)]
+    public async Task Handover_persists_initial_assignment_and_transfer(
+    string callerKey,
+    string callerRole)
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var staff = await _fixture.LoginAsync(callerKey);
+        using var agent = await _fixture.LoginAsync(Agent);
+
+        var original = await CreateTicketAsync(customer);
+
+        Assert.Null(original.AssignedToId);
+        Assert.Equal(0, original.HandoverCount);
+
+        // Act: initial assignment.
+        var initial = await HandoverTicketAsync(
+            staff,
+            original,
+            _fixture.UserId(Agent));
+
+        await AssertPersistedHandoverAsync(
+            original,
+            initial,
+            callerKey,
+            callerRole,
+            Agent,
+            expectedCount: 0);
+
+        Assert.Null(initial.FromUserId);
+        Assert.Null(initial.FromUserName);
+
+        Assert.Equal(
+            initial.Ticket,
+            await ReadTicketAsync(customer, original.Id));
+
+        // Act: the owning Agent transfers the ticket.
+        var transfer = await HandoverTicketAsync(
+            agent,
+            initial.Ticket,
+            _fixture.UserId(Manager));
+
+        await AssertPersistedHandoverAsync(
+            initial.Ticket,
+            transfer,
+            Agent,
+            AppRoles.Agent,
+            Manager,
+            expectedCount: 1);
+
+        Assert.Equal(
+            _fixture.UserId(Agent),
+            transfer.FromUserId);
+
+        Assert.Equal("Test agent", transfer.FromUserName);
+
+        Assert.NotEqual(initial.Id, transfer.Id);
+
+        Assert.Equal(
+            transfer.Ticket,
+            await ReadTicketAsync(customer, original.Id));
+
+        // Assert: initial assignment and transfer both remain stored.
+        var history = await ReadHistoryIdsAsync(original.Id);
+
+        Assert.Equal(
+            new[] { initial.Id, transfer.Id },
+            history.HandoverIds);
+
+        // Creation + initial assignment + ownership transfer.
+        Assert.Equal(3, history.AuditIds.Length);
+    }
+
+    [Theory]
+    [InlineData(Customer)]
+    [InlineData(OtherCustomer)]
+    [InlineData(Agent)]
+    public async Task Handover_rejects_unauthorized_caller(
+    string callerKey)
+    {
+        using var owner = await _fixture.LoginAsync(Customer);
+        using var caller = await _fixture.LoginAsync(callerKey);
+
+        var ticket = await CreateTicketAsync(owner);
+
+        var request = new HandoverTicketRequestDto(
+            ToUserId: _fixture.UserId(Manager),
+            Reason: "Ownership change",
+            RowVersion: ticket.RowVersion);
+
+        var expectedDetail = callerKey == Agent
+            ? "Only a manager, admin, or the currently assigned agent can hand over this ticket."
+            : null;
+
+        await AssertHandoverRejectedAsync(
+            caller,
+            owner,
+            ticket,
+            request,
+            HttpStatusCode.Forbidden,
+            expectedDetail);
+    }
+
+    [Theory]
+    [InlineData(Customer)]
+    [InlineData("missing-user")]
+    public async Task Handover_rejects_ineligible_or_missing_recipient(
+    string recipientKey)
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        var ticket = await CreateTicketAsync(customer);
+
+        var recipientId = recipientKey == Customer
+            ? _fixture.UserId(Customer)
+            : recipientKey;
+
+        var request = new HandoverTicketRequestDto(
+            ToUserId: recipientId,
+            Reason: "Ownership change",
+            RowVersion: ticket.RowVersion);
+
+        await AssertHandoverRejectedAsync(
+            manager,
+            customer,
+            ticket,
+            request,
+            HttpStatusCode.BadRequest,
+            expectedDetail:
+                "The selected recipient is invalid or ineligible.");
+    }
+
+    [Theory]
+    [InlineData("toUserId", null, "toUserId")]
+    [InlineData("toUserId", " agent ", "toUserId")]
+    [InlineData("reason", null, "reason")]
+    [InlineData("reason", "   ", "reason")]
+    [InlineData("rowVersion", null, "rowVersion")]
+    [InlineData("rowVersion", "AAAAAAAAAAB=", "rowVersion")]
+    [InlineData("performedByUserId", "forged-actor", null)]
+    public async Task Handover_rejects_invalid_http_payload(
+    string property,
+    string? value,
+    string? expectedValidationField)
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        var ticket = await CreateTicketAsync(customer);
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["toUserId"] = _fixture.UserId(Agent),
+            ["reason"] = "Initial assignment",
+            ["rowVersion"] = ticket.RowVersion
+        };
+
+        payload[property] = value;
+
+        await AssertHandoverRejectedAsync(
+            manager,
+            customer,
+            ticket,
+            payload,
+            HttpStatusCode.BadRequest,
+            validationField: expectedValidationField);
+    }
+
     private static object ValidCreate() => new
     {
         title = $"Integration ticket {Guid.NewGuid():N}",
@@ -881,6 +1066,231 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Equal(8, Convert.FromBase64String(updated.RowVersion).Length);
         Assert.NotEqual(before.RowVersion, updated.RowVersion);
         return updated;
+    }
+
+    private async Task<TicketHandoverDto> HandoverTicketAsync(
+    HttpClient client,
+    TicketDetailDto before,
+    string recipientId,
+    string reason = "  End of shift  ")
+    {
+        var request = new HandoverTicketRequestDto(
+            ToUserId: recipientId,
+            Reason: reason,
+            RowVersion: before.RowVersion);
+
+        using var response = await client.PostAsJsonAsync(
+            $"{Tickets}/{before.Id}/handover",
+            request,
+            TicketJsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var handover = await response.Content
+            .ReadFromJsonAsync<TicketHandoverDto>(TicketJsonOptions)
+            ?? throw new InvalidOperationException(
+                "Missing handover response.");
+
+        Assert.True(handover.Id > 0);
+
+        Assert.Equal(
+            8,
+            Convert.FromBase64String(
+                handover.Ticket.RowVersion).Length);
+
+        Assert.NotEqual(
+            before.RowVersion,
+            handover.Ticket.RowVersion);
+
+        return handover;
+    }
+
+    private async Task<(long[] HandoverIds, long[] AuditIds)>
+    ReadHistoryIdsAsync(int ticketId)
+    {
+        await using var db = _fixture.CreateDbContext();
+
+        var handoverIds = await db.TicketHandovers
+            .AsNoTracking()
+            .Where(h => h.TicketId == ticketId)
+            .OrderBy(h => h.Id)
+            .Select(h => h.Id)
+            .ToArrayAsync();
+
+        var auditIds = await db.TicketAuditEvents
+            .AsNoTracking()
+            .Where(e => e.TicketId == ticketId)
+            .OrderBy(e => e.Id)
+            .Select(e => e.Id)
+            .ToArrayAsync();
+
+        return (handoverIds, auditIds);
+    }
+
+    private async Task AssertHandoverRejectedAsync(
+    HttpClient caller,
+    HttpClient observer,
+    TicketDetailDto before,
+    object payload,
+    HttpStatusCode expectedStatus,
+    string? expectedDetail = null,
+    string? validationField = null)
+    {
+        var historyBefore = await ReadHistoryIdsAsync(before.Id);
+
+        using var response = await caller.PostAsJsonAsync(
+            $"{Tickets}/{before.Id}/handover",
+            payload,
+            TicketJsonOptions);
+
+        Assert.Equal(expectedStatus, response.StatusCode);
+
+        if (expectedStatus != HttpStatusCode.Forbidden
+            || expectedDetail is not null)
+        {
+            using var problem = await ReadProblemResponseAsync(
+                response, expectedStatus);
+
+            var root = problem.RootElement;
+
+            if (expectedDetail is not null)
+            {
+                Assert.Equal(
+                    expectedDetail,
+                    root.GetProperty("detail").GetString());
+            }
+
+            if (validationField is not null)
+            {
+                var errors = root.GetProperty("errors");
+
+                Assert.True(
+                    errors.TryGetProperty(
+                        validationField, out var fieldErrors));
+
+                Assert.True(fieldErrors.GetArrayLength() > 0);
+            }
+        }
+
+        var persisted = await ReadTicketAsync(
+            observer, before.Id);
+
+        Assert.Equal(before, persisted);
+
+        var historyAfter = await ReadHistoryIdsAsync(before.Id);
+
+        Assert.Equal(
+            historyBefore.HandoverIds,
+            historyAfter.HandoverIds);
+
+        Assert.Equal(
+            historyBefore.AuditIds,
+            historyAfter.AuditIds);
+    }
+
+    private async Task AssertPersistedHandoverAsync(
+    TicketDetailDto before,
+    TicketHandoverDto response,
+    string callerKey,
+    string callerRole,
+    string recipientKey,
+    int expectedCount)
+    {
+        var recipientId = _fixture.UserId(recipientKey);
+        var recipientName = $"Test {recipientKey}";
+        var callerId = _fixture.UserId(callerKey);
+
+        // Verify the returned handover contract.
+        Assert.Equal(before.AssignedToId, response.FromUserId);
+        Assert.Equal(before.AssignedToName, response.FromUserName);
+
+        Assert.Equal(recipientId, response.ToUserId);
+        Assert.Equal(recipientName, response.ToUserName);
+
+        Assert.Equal(callerId, response.PerformedByUserId);
+        Assert.Equal(
+            $"Test {callerKey}",
+            response.PerformedByUserName);
+
+        Assert.Equal("End of shift", response.Reason);
+
+        // Verify that only permitted ticket fields changed.
+        var expectedTicket = before with
+        {
+            AssignedToId = recipientId,
+            AssignedToName = recipientName,
+            HandoverCount = expectedCount,
+            UpdatedAt = response.OccurredAt,
+            RowVersion = response.Ticket.RowVersion
+        };
+
+        Assert.Equal(expectedTicket, response.Ticket);
+
+        await using var db = _fixture.CreateDbContext();
+
+        // Verify native SQL Server ticket state.
+        var ticket = await db.Tickets
+            .AsNoTracking()
+            .SingleAsync(t => t.Id == before.Id);
+
+        Assert.Equal(recipientId, ticket.AssignedToId);
+        Assert.Equal(expectedCount, ticket.HandoverCount);
+        Assert.Equal(response.OccurredAt, ticket.UpdatedAt);
+        Assert.Equal(before.Status, ticket.Status);
+        Assert.Equal(before.ClosureType, ticket.ClosureType);
+
+        Assert.Equal(
+            response.Ticket.RowVersion,
+            Convert.ToBase64String(ticket.RowVersion));
+
+        // Verify the persisted handover record.
+        var history = await db.TicketHandovers
+            .AsNoTracking()
+            .SingleAsync(h => h.Id == response.Id);
+
+        Assert.Equal(before.Id, history.TicketId);
+        Assert.Equal(before.AssignedToId, history.FromUserId);
+        Assert.Equal(recipientId, history.ToUserId);
+        Assert.Equal(callerId, history.PerformedByUserId);
+        Assert.Equal(response.Reason, history.Reason);
+        Assert.Equal(response.OccurredAt, history.OccurredAt);
+
+        // Verify the corresponding audit record.
+        var auditEvents = await db.TicketAuditEvents
+            .AsNoTracking()
+            .Where(e =>
+                e.TicketId == before.Id
+                && e.EventType == TicketAuditEventType.AssignmentChanged)
+            .ToListAsync();
+
+        Assert.Equal(expectedCount + 1, auditEvents.Count);
+
+        var audit = Assert.Single(
+            auditEvents,
+            e => e.NewValue == recipientName);
+
+        Assert.Equal(callerId, audit.ActorUserId);
+        Assert.Equal(callerRole, audit.ActorRole);
+        Assert.Equal("AssignedTo", audit.FieldName);
+
+        Assert.Equal(
+            before.AssignedToName ?? "Unassigned",
+            audit.OldValue);
+
+        Assert.Equal(recipientName, audit.NewValue);
+        Assert.Equal(response.Reason, audit.Note);
+        Assert.Equal(response.OccurredAt, audit.OccurredAt);
+        Assert.True(audit.IsPublic);
+
+        Assert.Equal(
+            expectedCount + 1,
+            await db.TicketHandovers.CountAsync(
+                h => h.TicketId == before.Id));
+
+        Assert.Equal(
+            expectedCount + 2,
+            await db.TicketAuditEvents.CountAsync(
+                e => e.TicketId == before.Id));
     }
 
     private static JsonObject WithRowVersion(object payload, string rowVersion)
@@ -1202,5 +1612,142 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
                 "Registration could not be completed.");
 
         Assert.False(problem.TryGetProperty("message", out _));
+    }
+
+    [Fact]
+    public async Task Handover_conflicts_preserve_existing_ownership_and_history()
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var manager = await _fixture.LoginAsync(Manager);
+        using var agent = await _fixture.LoginAsync(Agent);
+
+        var original = await CreateTicketAsync(customer);
+
+        var initial = await HandoverTicketAsync(
+            manager,
+            original,
+            _fixture.UserId(Manager));
+
+        var current = initial.Ticket;
+
+        // An Agent cannot transfer a ticket owned by someone else.
+        await AssertHandoverRejectedAsync(
+            agent,
+            customer,
+            current,
+            new HandoverTicketRequestDto(
+                ToUserId: _fixture.UserId(Admin),
+                Reason: "Unauthorized transfer",
+                RowVersion: current.RowVersion),
+            HttpStatusCode.Forbidden,
+            expectedDetail:
+                "Only a manager, admin, or the currently assigned agent can hand over this ticket.");
+
+        // A previously valid version is now stale.
+        await AssertHandoverRejectedAsync(
+            manager,
+            customer,
+            current,
+            new HandoverTicketRequestDto(
+                ToUserId: _fixture.UserId(Agent),
+                Reason: "Stale transfer",
+                RowVersion: original.RowVersion),
+            HttpStatusCode.Conflict,
+            expectedDetail:
+                "The ticket has changed since you opened it. "
+                + "Reload it and try again.");
+
+        // Assigning to the current owner is not a valid transfer.
+        await AssertHandoverRejectedAsync(
+            manager,
+            customer,
+            current,
+            new HandoverTicketRequestDto(
+                ToUserId: _fixture.UserId(Manager),
+                Reason: "Redundant assignment",
+                RowVersion: current.RowVersion),
+            HttpStatusCode.Conflict,
+            expectedDetail:
+                "The ticket is already assigned to this user.");
+
+        var history = await ReadHistoryIdsAsync(original.Id);
+
+        Assert.Equal(
+            new[] { initial.Id },
+            history.HandoverIds);
+
+        Assert.Equal(2, history.AuditIds.Length);
+    }
+
+    [Fact]
+    public async Task Handover_rejects_closed_ticket()
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        var ticket = await CreateTicketAsync(customer);
+
+        // Establish a controlled legacy closed-ticket fixture.
+        await using (var setup = _fixture.CreateDbContext())
+        {
+            var stored = await setup.Tickets
+                .SingleAsync(t => t.Id == ticket.Id);
+
+            stored.Status = TicketStatus.Closed;
+
+            await setup.SaveChangesAsync();
+        }
+
+        // Reload the version generated by SQL Server.
+        var closed = await ReadTicketAsync(
+            customer, ticket.Id);
+
+        Assert.Equal(TicketStatus.Closed, closed.Status);
+        Assert.NotEqual(ticket.RowVersion, closed.RowVersion);
+
+        var request = new HandoverTicketRequestDto(
+            ToUserId: _fixture.UserId(Agent),
+            Reason: "Attempted transfer",
+            RowVersion: closed.RowVersion);
+
+        await AssertHandoverRejectedAsync(
+            manager,
+            customer,
+            closed,
+            request,
+            HttpStatusCode.Conflict,
+            expectedDetail:
+                "Closed tickets cannot be handed over.");
+    }
+
+    [Fact]
+    public async Task Handover_missing_ticket_returns_not_found()
+    {
+        using var manager = await _fixture.LoginAsync(Manager);
+
+        const int missingTicketId = int.MaxValue;
+
+        var request = new HandoverTicketRequestDto(
+            ToUserId: _fixture.UserId(Agent),
+            Reason: "Initial assignment",
+            RowVersion: "AAAAAAAAAAA=");
+
+        using var response = await manager.PostAsJsonAsync(
+            $"{Tickets}/{missingTicketId}/handover",
+            request,
+            TicketJsonOptions);
+
+        using var problem = await ReadProblemResponseAsync(
+            response,
+            HttpStatusCode.NotFound);
+
+        Assert.Equal(
+            "Ticket not found.",
+            problem.RootElement.GetProperty("detail").GetString());
+
+        var history = await ReadHistoryIdsAsync(missingTicketId);
+
+        Assert.Empty(history.HandoverIds);
+        Assert.Empty(history.AuditIds);
     }
 }
