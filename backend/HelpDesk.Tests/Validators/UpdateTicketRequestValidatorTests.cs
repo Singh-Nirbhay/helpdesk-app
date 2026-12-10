@@ -3,6 +3,7 @@ using HelpDesk.Api.Data.Entities;
 using HelpDesk.Api.DTOs;
 using HelpDesk.Api.Validators;
 using Xunit;
+using System.Text.Json;
 
 namespace HelpDesk.Tests.Validators;
 
@@ -42,6 +43,29 @@ public sealed class UpdateTicketRequestValidatorTests
             .ShouldHaveValidationErrorFor("request");
     }
 
+    [Theory]
+    [InlineData("""
+    {"assignedToId":"agent-123","rowVersion":"AAAAAAAAAAA="}
+    """)]
+    [InlineData("""
+    {"assignedToId":null,"rowVersion":"AAAAAAAAAAA="}
+    """)]
+    [InlineData("""
+    {"assignedToId":"agent-123","priorityId":4,"rowVersion":"AAAAAAAAAAA="}
+    """)]
+    [InlineData("""
+    {"AssignedToId":"agent-123","rowVersion":"AAAAAAAAAAA="}
+    """)]
+    public void Update_contract_rejects_assignment_property(string json)
+    {
+        var options = new JsonSerializerOptions(
+            JsonSerializerDefaults.Web);
+
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize<UpdateTicketRequestDto>(
+                json, options));
+    }
+
     [Fact]
     public void Update_accepts_partial_request()
     {
@@ -54,7 +78,6 @@ public sealed class UpdateTicketRequestValidatorTests
         validator.TestValidate(request)
             .ShouldNotHaveAnyValidationErrors();
     }
-
     [Fact]
     public void Update_rejects_invalid_supplied_fields()
     {
@@ -66,7 +89,6 @@ public sealed class UpdateTicketRequestValidatorTests
             CategoryId: 0,
             PriorityId: -1,
             Status: (TicketStatus)999,
-            AssignedToId: " agent-id ",
             RowVersion: ValidRowVersion);
 
         var result = validator.TestValidate(request);
@@ -76,7 +98,6 @@ public sealed class UpdateTicketRequestValidatorTests
         result.ShouldHaveValidationErrorFor(x => x.CategoryId);
         result.ShouldHaveValidationErrorFor(x => x.PriorityId);
         result.ShouldHaveValidationErrorFor(x => x.Status);
-        result.ShouldHaveValidationErrorFor(x => x.AssignedToId);
     }
 
     [Fact]
@@ -88,21 +109,6 @@ public sealed class UpdateTicketRequestValidatorTests
 
         validator.TestValidate(request)
             .ShouldHaveValidationErrorFor(x => x.Title)
-            .Only();
-    }
-
-    [Theory]
-    [InlineData(" ")]
-    [InlineData(" agent-1")]
-    [InlineData("agent-1 ")]
-    public void Update_rejects_invalid_assignee_whitespace(string assigneeId)
-    {
-        var validator = new UpdateTicketRequestValidator();
-        var request = new UpdateTicketRequestDto(
-            AssignedToId: assigneeId, RowVersion: ValidRowVersion);
-
-        validator.TestValidate(request)
-            .ShouldHaveValidationErrorFor(x => x.AssignedToId)
             .Only();
     }
 

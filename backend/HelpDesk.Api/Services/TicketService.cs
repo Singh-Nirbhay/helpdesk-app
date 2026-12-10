@@ -1,9 +1,9 @@
-﻿using System.Linq.Expressions;
-using HelpDesk.Api.Constants;
+﻿using HelpDesk.Api.Constants;
 using HelpDesk.Api.Data;
 using HelpDesk.Api.Data.Entities;
 using HelpDesk.Api.DTOs;
 using Microsoft.EntityFrameworkCore;
+using HelpDesk.Api.Common;
 
 namespace HelpDesk.Api.Services;
 
@@ -11,19 +11,25 @@ public sealed class TicketService : ITicketService
 {
     private readonly HelpDeskDbContext _context;
     private readonly ITicketNumberGenerator _ticketNumberGenerator;
+    private readonly TimeProvider _timeProvider;
+    private readonly ITicketAuditRecorder _auditRecorder;
 
     public TicketService(
         HelpDeskDbContext context,
-        ITicketNumberGenerator ticketNumberGenerator)
+        ITicketNumberGenerator ticketNumberGenerator,
+        TimeProvider timeProvider,
+        ITicketAuditRecorder auditRecorder)
     {
         _context = context;
         _ticketNumberGenerator = ticketNumberGenerator;
+        _timeProvider = timeProvider;
+        _auditRecorder = auditRecorder;
     }
 
     public async Task<TicketResult<TicketDetailDto>> CreateAsync(
-        CreateTicketRequestDto request,
-        TicketCaller caller,
-        CancellationToken cancellationToken)
+    CreateTicketRequestDto request,
+    TicketCaller caller,
+    CancellationToken cancellationToken)
     {
         if (!CanCreateTicket(caller))
         {
@@ -49,7 +55,7 @@ public sealed class TicketService : ITicketService
 
         var ticket = await InsertTicketAsync(
             request,
-            caller.UserId,
+            caller,
             cancellationToken);
 
         var detail = await LoadTicketDetailAsync(
@@ -64,17 +70,18 @@ public sealed class TicketService : ITicketService
         TicketCaller caller,
         CancellationToken cancellationToken)
     {
-        if (!IsSupportedCaller(caller))
+        if (!TicketQueries.IsSupportedCaller(caller))
         {
             return TicketResult<IReadOnlyList<TicketListItemDto>>
                 .Forbidden("You are not permitted to view tickets.");
         }
 
-        var tickets = await GetVisibleTickets(caller)
+        var tickets = await TicketQueries
+            .VisibleTo(_context.Tickets, caller)
             .AsNoTracking()
             .OrderByDescending(ticket => ticket.CreatedAt)
             .ThenByDescending(ticket => ticket.Id)
-            .Select(ListProjection)
+            .Select(TicketQueries.ListProjection)
             .ToListAsync(cancellationToken);
 
         return TicketResult<IReadOnlyList<TicketListItemDto>>
@@ -82,20 +89,21 @@ public sealed class TicketService : ITicketService
     }
 
     public async Task<TicketResult<TicketDetailDto>> GetByIdAsync(
-        int id,
-        TicketCaller caller,
-        CancellationToken cancellationToken)
+    int id,
+    TicketCaller caller,
+    CancellationToken cancellationToken)
     {
-        if (!IsSupportedCaller(caller))
+        if (!TicketQueries.IsSupportedCaller(caller))
         {
             return TicketResult<TicketDetailDto>.Forbidden(
                 "You are not permitted to view tickets.");
         }
 
-        var ticket = await GetVisibleTickets(caller)
+        var ticket = await TicketQueries
+            .VisibleTo(_context.Tickets, caller)
             .AsNoTracking()
             .Where(ticket => ticket.Id == id)
-            .Select(DetailProjection)
+            .Select(TicketQueries.DetailProjection)
             .SingleOrDefaultAsync(cancellationToken);
 
         if (ticket is null)
@@ -113,7 +121,7 @@ public sealed class TicketService : ITicketService
     TicketCaller caller,
     CancellationToken cancellationToken)
     {
-        if (!IsSupportedCaller(caller))
+        if (!TicketQueries.IsSupportedCaller(caller))
         {
             return TicketResult<TicketDetailDto>.Forbidden(
                 "You are not permitted to update tickets.");
@@ -143,7 +151,7 @@ public sealed class TicketService : ITicketService
                 restrictedFieldError);
         }
 
-        if (!IsValidRowVersion(request.RowVersion))
+        if (!RowVersionParser.IsValid(request.RowVersion))
         {
             return TicketResult<TicketDetailDto>.InvalidInput(
                 "A valid ticket version must be provided.");
@@ -165,8 +173,24 @@ public sealed class TicketService : ITicketService
                 + "Reload it and try again.");
         }
 
+        if (request.Status is TicketStatus targetStatus
+            && targetStatus != ticket.Status)
+        {
+            var rejectionReason = TicketStatusWorkflow
+                .GetPatchRejectionReason(ticket.Status, targetStatus);
+
+            if (rejectionReason is not null)
+            {
+                return TicketResult<TicketDetailDto>.Conflict(
+                    rejectionReason);
+            }
+        }
+
         return await SaveTicketUpdateAsync(
-            ticket, request, cancellationToken);
+            ticket,
+            request,
+            caller,
+            cancellationToken);
     }
 
     private static bool CanCreateTicket(TicketCaller caller)
@@ -175,35 +199,13 @@ public sealed class TicketService : ITicketService
             && caller.Role is AppRoles.Customer or AppRoles.Admin;
     }
 
-    private static bool IsSupportedCaller(TicketCaller caller)
-    {
-        return !string.IsNullOrWhiteSpace(caller.UserId)
-            && caller.Role is AppRoles.Customer
-                or AppRoles.Agent
-                or AppRoles.Manager
-                or AppRoles.Admin;
-    }
-
-    private IQueryable<Ticket> GetVisibleTickets(TicketCaller caller)
-    {
-        return caller.Role switch
-        {
-            AppRoles.Customer => _context.Tickets
-                .Where(ticket => ticket.CreatedById == caller.UserId),
-
-            AppRoles.Agent or AppRoles.Manager or AppRoles.Admin
-                => _context.Tickets,
-
-            _ => _context.Tickets.Where(ticket => false)
-        };
-    }
-
     private Task<Ticket?> FindTicketForUpdateAsync(
-        int id,
-        TicketCaller caller,
-        CancellationToken cancellationToken)
+     int id,
+     TicketCaller caller,
+     CancellationToken cancellationToken)
     {
-        return GetVisibleTickets(caller)
+        return TicketQueries
+            .VisibleTo(_context.Tickets, caller)
             .AsTracking()
             .SingleOrDefaultAsync(
                 ticket => ticket.Id == id,
@@ -219,12 +221,12 @@ public sealed class TicketService : ITicketService
     }
 
     private static string? GetRestrictedFieldError(
-        UpdateTicketRequestDto request,
-        TicketCaller caller)
+    UpdateTicketRequestDto request,
+    TicketCaller caller)
     {
-        if (IsCustomerUpdatingRestrictedFields(request, caller))
+        if (IsCustomerUpdatingStatus(request, caller))
         {
-            return "Customers cannot change ticket status or assignment.";
+            return "Customers cannot change ticket status.";
         }
 
         if (IsSupportStaffUpdatingCustomerContent(request, caller))
@@ -235,13 +237,12 @@ public sealed class TicketService : ITicketService
         return null;
     }
 
-    private static bool IsCustomerUpdatingRestrictedFields(
-        UpdateTicketRequestDto request,
-        TicketCaller caller)
+    private static bool IsCustomerUpdatingStatus(
+     UpdateTicketRequestDto request,
+     TicketCaller caller)
     {
         return caller.Role == AppRoles.Customer
-            && (request.Status.HasValue
-                || request.AssignedToId is not null);
+            && request.Status.HasValue;
     }
 
     private static bool IsSupportStaffUpdatingCustomerContent(
@@ -312,18 +313,17 @@ public sealed class TicketService : ITicketService
     }
 
     private static bool HasRequestedChanges(
-        UpdateTicketRequestDto request)
+    UpdateTicketRequestDto request)
     {
         return request.Title is not null
             || request.Description is not null
             || request.CategoryId.HasValue
             || request.PriorityId.HasValue
-            || request.Status.HasValue
-            || request.AssignedToId is not null;
+            || request.Status.HasValue;
     }
 
     private static string? ValidateUpdateFieldValues(
-        UpdateTicketRequestDto request)
+    UpdateTicketRequestDto request)
     {
         if (request.Title is not null
             && !IsValidTitle(request.Title))
@@ -343,18 +343,12 @@ public sealed class TicketService : ITicketService
             return "The selected ticket status is invalid.";
         }
 
-        if (request.AssignedToId is not null
-            && !IsValidAssigneeId(request.AssignedToId))
-        {
-            return "The assigned user ID is invalid.";
-        }
-
         return null;
     }
 
     private async Task<string?> ValidateUpdateReferencesAsync(
-        UpdateTicketRequestDto request,
-        CancellationToken cancellationToken)
+    UpdateTicketRequestDto request,
+    CancellationToken cancellationToken)
     {
         if (request.CategoryId is int categoryId
             && !await ActiveCategoryExistsAsync(
@@ -368,13 +362,6 @@ public sealed class TicketService : ITicketService
                 priorityId, cancellationToken))
         {
             return "The selected priority is invalid.";
-        }
-
-        if (request.AssignedToId is string assigneeId
-            && !await IsEligibleAssigneeAsync(
-                assigneeId, cancellationToken))
-        {
-            return "The assigned user must be an Agent, Manager or Admin.";
         }
 
         return null;
@@ -391,29 +378,6 @@ public sealed class TicketService : ITicketService
         return !string.IsNullOrWhiteSpace(description)
             && description.Length <= 4000;
     }
-
-    private static bool IsValidAssigneeId(string userId)
-    {
-        return !string.IsNullOrWhiteSpace(userId)
-            && userId.Length <= 450
-            && userId == userId.Trim();
-    }
-
-    private static bool IsValidRowVersion(string? rowVersion)
-    {
-        if (rowVersion is not { Length: 12 })
-        {
-            return false;
-        }
-
-        Span<byte> buffer = stackalloc byte[8];
-
-        return Convert.TryFromBase64String(
-                   rowVersion, buffer, out int bytesWritten)
-            && bytesWritten == 8
-            && Convert.ToBase64String(buffer) == rowVersion;
-    }
-
     private static bool HasStaleRowVersion(
         Ticket ticket,
         string? rowVersion)
@@ -446,33 +410,31 @@ public sealed class TicketService : ITicketService
             cancellationToken);
     }
 
-    private Task<bool> IsEligibleAssigneeAsync(
-    string assigneeId,
-    CancellationToken cancellationToken)
-    {
-        return EligibleAssigneeQuery.Create(_context)
-            .AnyAsync(
-                user => user.Id == assigneeId,
-                cancellationToken);
-    }
-
-
-
-
     private async Task<Ticket> InsertTicketAsync(
     CreateTicketRequestDto request,
-    string currentUserId,
+    TicketCaller caller,
     CancellationToken cancellationToken)
     {
         var ticketNumber = await _ticketNumberGenerator
             .GenerateAsync(cancellationToken);
 
+        var now = _timeProvider.GetUtcNow();
+
         var ticket = BuildNewTicket(
             request,
-            currentUserId,
-            ticketNumber);
+            caller.UserId,
+            ticketNumber,
+            now);
 
         _context.Tickets.Add(ticket);
+
+        _auditRecorder.Record(
+            ticket,
+            TicketAuditEventType.TicketCreated,
+            caller,
+            now,
+            newValue: ticket.Status.ToString(),
+            isPublic: true);
 
         await _context.SaveChangesAsync(cancellationToken);
 
@@ -480,12 +442,11 @@ public sealed class TicketService : ITicketService
     }
 
     private static Ticket BuildNewTicket(
-        CreateTicketRequestDto request,
-        string currentUserId,
-        string ticketNumber)
+    CreateTicketRequestDto request,
+    string currentUserId,
+    string ticketNumber,
+    DateTimeOffset now)
     {
-        var now = DateTimeOffset.UtcNow;
-
         return new Ticket
         {
             TicketNumber = ticketNumber,
@@ -501,108 +462,276 @@ public sealed class TicketService : ITicketService
         };
     }
 
-    private static void ApplyTicketChanges(
-        Ticket ticket,
-        UpdateTicketRequestDto request)
+    private static UpdateTicketRequestDto GetActualChanges(
+    Ticket ticket,
+    UpdateTicketRequestDto request)
     {
-        ticket.Title = request.Title?.Trim()
+        var title = request.Title?.Trim();
+        var description = request.Description?.Trim();
+
+        return request with
+        {
+            Title = title == ticket.Title
+                ? null : title,
+
+            Description = description == ticket.Description
+                ? null : description,
+
+            CategoryId = request.CategoryId == ticket.CategoryId
+                ? null : request.CategoryId,
+
+            PriorityId = request.PriorityId == ticket.PriorityId
+                ? null : request.PriorityId,
+
+            Status = request.Status == ticket.Status
+                ? null : request.Status
+        };
+    }
+
+    private static void ApplyTicketChanges(
+     Ticket ticket,
+     UpdateTicketRequestDto changes,
+     DateTimeOffset now)
+    {
+        ticket.Title = changes.Title
             ?? ticket.Title;
 
-        ticket.Description = request.Description?.Trim()
+        ticket.Description = changes.Description
             ?? ticket.Description;
 
-        ticket.CategoryId = request.CategoryId
+        ticket.CategoryId = changes.CategoryId
             ?? ticket.CategoryId;
 
-        ticket.PriorityId = request.PriorityId
+        ticket.PriorityId = changes.PriorityId
             ?? ticket.PriorityId;
 
-        ticket.Status = request.Status
+        ticket.Status = changes.Status
             ?? ticket.Status;
 
-        ticket.AssignedToId = request.AssignedToId
-            ?? ticket.AssignedToId;
+        ticket.UpdatedAt = now;
+    }
 
-        ticket.UpdatedAt = DateTimeOffset.UtcNow;
+    private void RecordMetadataChange(
+    Ticket ticket,
+    TicketCaller caller,
+    DateTimeOffset now,
+    string fieldName,
+    string oldValue,
+    string newValue)
+    {
+        _auditRecorder.Record(
+            ticket,
+            TicketAuditEventType.MetadataChanged,
+            caller,
+            now,
+            fieldName: fieldName,
+            oldValue: oldValue,
+            newValue: newValue,
+            isPublic: true);
+    }
+
+    private async Task RecordCategoryChangeAsync(
+    Ticket ticket,
+    int newCategoryId,
+    TicketCaller caller,
+    DateTimeOffset now,
+    CancellationToken cancellationToken)
+    {
+        var categoryNames = await _context.Categories
+            .AsNoTracking()
+            .Where(category =>
+                category.Id == ticket.CategoryId
+                || category.Id == newCategoryId)
+            .ToDictionaryAsync(
+                category => category.Id,
+                category => category.Name,
+                cancellationToken);
+
+        RecordMetadataChange(
+            ticket,
+            caller,
+            now,
+            fieldName: "Category",
+            oldValue: categoryNames[ticket.CategoryId],
+            newValue: categoryNames[newCategoryId]);
+    }
+
+    private async Task RecordPriorityChangeAsync(
+    Ticket ticket,
+    int newPriorityId,
+    TicketCaller caller,
+    DateTimeOffset now,
+    CancellationToken cancellationToken)
+    {
+        var priorityNames = await _context.Priorities
+            .AsNoTracking()
+            .Where(priority =>
+                priority.Id == ticket.PriorityId
+                || priority.Id == newPriorityId)
+            .ToDictionaryAsync(
+                priority => priority.Id,
+                priority => priority.Name,
+                cancellationToken);
+
+        RecordMetadataChange(
+            ticket,
+            caller,
+            now,
+            fieldName: "Priority",
+            oldValue: priorityNames[ticket.PriorityId],
+            newValue: priorityNames[newPriorityId]);
+    }
+
+
+    private async Task RecordTicketChangesAsync(
+    Ticket ticket,
+    UpdateTicketRequestDto changes,
+    TicketCaller caller,
+    DateTimeOffset now,
+    CancellationToken cancellationToken)
+    {
+        if (changes.Title is string title)
+        {
+            RecordMetadataChange(
+                ticket,
+                caller,
+                now,
+                nameof(Ticket.Title),
+                ticket.Title,
+                title);
+        }
+
+        if (changes.Description is string description)
+        {
+            RecordMetadataChange(
+                ticket,
+                caller,
+                now,
+                nameof(Ticket.Description),
+                ticket.Description,
+                description);
+        }
+
+        if (changes.CategoryId is int categoryId)
+        {
+            await RecordCategoryChangeAsync(
+                ticket,
+                categoryId,
+                caller,
+                now,
+                cancellationToken);
+        }
+
+        if (changes.PriorityId is int priorityId)
+        {
+            await RecordPriorityChangeAsync(
+                ticket,
+                priorityId,
+                caller,
+                now,
+                cancellationToken);
+        }
+
+        if (changes.Status is TicketStatus status)
+        {
+            _auditRecorder.Record(
+                ticket,
+                TicketAuditEventType.StatusChanged,
+                caller,
+                now,
+                fieldName: nameof(Ticket.Status),
+                oldValue: ticket.Status.ToString(),
+                newValue: status.ToString(),
+                isPublic: true);
+        }
+    }
+
+    private void DetachFailedTicketUpdate(Ticket ticket)
+    {
+        var stagedAuditEntries = _context.ChangeTracker
+            .Entries<TicketAuditEvent>()
+            .Where(entry =>
+                entry.State == EntityState.Added
+                && ReferenceEquals(entry.Entity.Ticket, ticket))
+            .ToArray();
+
+        foreach (var entry in stagedAuditEntries)
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        _context.Entry(ticket).State = EntityState.Detached;
     }
 
     private async Task<TicketResult<TicketDetailDto>>
     SaveTicketUpdateAsync(
         Ticket ticket,
         UpdateTicketRequestDto request,
+        TicketCaller caller,
         CancellationToken cancellationToken)
     {
-        ApplyTicketChanges(ticket, request);
+        var changes = GetActualChanges(ticket, request);
 
-        _context.Entry(ticket)
-            .Property(t => t.UpdatedAt)
-            .IsModified = true;
+        if (!HasRequestedChanges(changes))
+        {
+            var currentDetail = await LoadTicketDetailAsync(
+                ticket.Id,
+                cancellationToken);
+
+            return TicketResult<TicketDetailDto>
+                .Success(currentDetail);
+        }
+
+        var now = _timeProvider.GetUtcNow();
 
         try
         {
+            await RecordTicketChangesAsync(
+                ticket,
+                changes,
+                caller,
+                now,
+                cancellationToken);
+
+            ApplyTicketChanges(ticket, changes, now);
+
+            _context.Entry(ticket)
+                .Property(t => t.UpdatedAt)
+                .IsModified = true;
+
             await _context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
-            _context.Entry(ticket).State = EntityState.Detached;
+            DetachFailedTicketUpdate(ticket);
 
             return TicketResult<TicketDetailDto>.Conflict(
                 "The ticket was modified by another user. "
                 + "Reload it and try again.");
         }
+        catch
+        {
+            DetachFailedTicketUpdate(ticket);
+            throw;
+        }
 
         var detail = await LoadTicketDetailAsync(
-            ticket.Id, cancellationToken);
+            ticket.Id,
+            cancellationToken);
 
         return TicketResult<TicketDetailDto>.Success(detail);
     }
 
     private Task<TicketDetailDto> LoadTicketDetailAsync(
-        int ticketId,
-        CancellationToken cancellationToken)
+    int ticketId,
+    CancellationToken cancellationToken)
     {
         return _context.Tickets
             .AsNoTracking()
             .Where(ticket => ticket.Id == ticketId)
-            .Select(DetailProjection)
+            .Select(TicketQueries.DetailProjection)
             .SingleAsync(cancellationToken);
     }
 
-    private static readonly Expression<Func<Ticket, TicketListItemDto>>
-    ListProjection = ticket => new TicketListItemDto(
-        ticket.Id,
-        ticket.TicketNumber,
-        ticket.Title,
-        ticket.Category.Name,
-        ticket.Priority.Name,
-        ticket.Status,
-        ticket.CreatedBy.FullName,
-        ticket.AssignedTo == null
-            ? null
-            : ticket.AssignedTo.FullName,
-        ticket.CreatedAt,
-        ticket.UpdatedAt
-    );
 
-    private static readonly Expression<Func<Ticket, TicketDetailDto>>
-    DetailProjection = ticket => new TicketDetailDto(
-        ticket.Id,
-        ticket.TicketNumber,
-        ticket.Title,
-        ticket.Category.Name,
-        ticket.Priority.Name,
-        ticket.Status,
-        ticket.CreatedBy.FullName,
-        ticket.AssignedTo == null
-            ? null
-            : ticket.AssignedTo.FullName,
-        ticket.CreatedAt,
-        ticket.UpdatedAt,
-        ticket.Description,
-        ticket.CategoryId,
-        ticket.PriorityId,
-        ticket.CreatedById,
-        ticket.AssignedToId,
-        Convert.ToBase64String(ticket.RowVersion)
-    );
 }

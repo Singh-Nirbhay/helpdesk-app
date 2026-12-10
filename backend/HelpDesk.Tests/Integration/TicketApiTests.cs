@@ -138,6 +138,67 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(Customer)]
+    [InlineData(Agent)]
+    [InlineData(Manager)]
+    [InlineData(Admin)]
+    public async Task Patch_rejects_assignment_property_for_every_role(
+    string key)
+    {
+        // Arrange
+        using var owner = await _fixture.LoginAsync(Customer);
+        using var caller = await _fixture.LoginAsync(key);
+
+        var ticket = await CreateTicketAsync(owner);
+
+        var recipientId = _fixture.UserId(Agent);
+
+        object[] invalidPayloads =
+        {
+        new { assignedToId = recipientId },
+
+        new
+        {
+            assignedToId = recipientId,
+            priorityId = 4
+        },
+
+        new
+        {
+            assignedToId = (string?)null,
+            priorityId = 4
+        }
+    };
+
+        // Act and assert
+        foreach (var payload in invalidPayloads)
+        {
+            await AssertRejectedUnchangedAsync(
+                caller,
+                ticket,
+                payload,
+                HttpStatusCode.BadRequest);
+        }
+
+        // Verify that no history was introduced by rejected requests.
+        await using var db = _fixture.CreateDbContext();
+
+        var auditEvents = await db.TicketAuditEvents
+            .AsNoTracking()
+            .Where(e => e.TicketId == ticket.Id)
+            .ToListAsync();
+
+        var creationEvent = Assert.Single(auditEvents);
+
+        Assert.Equal(
+            TicketAuditEventType.TicketCreated,
+            creationEvent.EventType);
+
+        Assert.False(await db.TicketHandovers
+            .AnyAsync(h => h.TicketId == ticket.Id));
+    }
+
     [Fact]
     public async Task Inactive_category_is_rejected_on_create_and_update()
     {
@@ -170,8 +231,10 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         var ticket = await CreateTicketAsync(client);
         await using var db = _fixture.CreateDbContext();
         var service = new TicketService(
-    db,
-    new SqlServerTicketNumberGenerator(db));
+                    db,
+                    new SqlServerTicketNumberGenerator(db),
+                    TimeProvider.System,
+                    new TicketAuditRecorder(db));
         var request = new CreateTicketRequestDto("Valid title", "Valid description", 2, 3);
         foreach (var key in new[] { Agent, Manager })
         {
@@ -276,14 +339,14 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             updated,
             new { priorityId = 1, status = "InProgress" },
             HttpStatusCode.Forbidden,
-            "Customers cannot change ticket status or assignment.");
+            "Customers cannot change ticket status.");
 
         await AssertRejectedUnchangedAsync(
-            customer,
-            updated,
-            new { assignedToId = _fixture.UserId(Agent) },
-            HttpStatusCode.Forbidden,
-            "Customers cannot change ticket status or assignment."); await AssertRejectedUnchangedAsync(customer, updated, new Dictionary<string, object>(), HttpStatusCode.BadRequest);
+                customer,
+                updated,
+                new { assignedToId = _fixture.UserId(Agent) },
+                HttpStatusCode.BadRequest);
+
         await AssertRejectedUnchangedAsync(customer, updated, new { title = "   " }, HttpStatusCode.BadRequest);
 
         var opened = await UpdateTicketAsync(agent, updated, new { status = "InProgress" });
@@ -294,11 +357,16 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
     [Theory]
     [InlineData(Agent)]
     [InlineData(Manager)]
-    public async Task Staff_can_assign_and_update_status_but_not_customer_content(string key)
+    public async Task Staff_can_update_status_and_metadata_but_not_customer_content(
+    string key)
     {
+        // Arrange
         using var customer = await _fixture.LoginAsync(Customer);
         using var staff = await _fixture.LoginAsync(key);
+
         var ticket = await CreateTicketAsync(customer);
+
+        // Assert: restricted content cannot be modified.
         await AssertRejectedUnchangedAsync(
             staff,
             ticket,
@@ -311,48 +379,200 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
             ticket,
             new { description = "Forbidden" },
             HttpStatusCode.Forbidden,
-            "Agents and managers cannot change the ticket title or description."); await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = _fixture.UserId(Customer) }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { assignedToId = "missing-user" }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { status = "Unknown" }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { categoryId = 2147483647 }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(staff, ticket, new { priorityId = 2147483647 }, HttpStatusCode.BadRequest);
+            "Agents and managers cannot change the ticket title or description.");
 
-        var updated = await UpdateTicketAsync(staff, ticket,
-            new { status = "InProgress", categoryId = 1, priorityId = 4, assignedToId = _fixture.UserId(Agent) });
+        // Assert: invalid field values are rejected.
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { status = "Unknown" },
+            HttpStatusCode.BadRequest);
+
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { categoryId = int.MaxValue },
+            HttpStatusCode.BadRequest);
+
+        await AssertRejectedUnchangedAsync(
+            staff,
+            ticket,
+            new { priorityId = int.MaxValue },
+            HttpStatusCode.BadRequest);
+
+        // Act: permitted update.
+        var updated = await UpdateTicketAsync(
+            staff,
+            ticket,
+            new
+            {
+                status = "InProgress",
+                categoryId = 1,
+                priorityId = 4
+            });
+
+        // Assert: permitted changes.
         Assert.Equal(TicketStatus.InProgress, updated.Status);
         Assert.Equal(1, updated.CategoryId);
         Assert.Equal(4, updated.PriorityId);
-        Assert.Equal(_fixture.UserId(Agent), updated.AssignedToId);
+
+        // Assert: protected fields remain unchanged.
         Assert.Equal(ticket.Title, updated.Title);
         Assert.Equal(ticket.Description, updated.Description);
+        Assert.Equal(ticket.AssignedToId, updated.AssignedToId);
+        Assert.Equal(ticket.HandoverCount, updated.HandoverCount);
+        Assert.Equal(ticket.ClosureType, updated.ClosureType);
+
+        Assert.Equal(updated, await ReadTicketAsync(staff, ticket.Id));
     }
 
     [Fact]
     public async Task Admin_can_override_editable_fields_but_not_creator_or_ticket_number()
     {
+        // Arrange
         using var customer = await _fixture.LoginAsync(Customer);
         using var admin = await _fixture.LoginAsync(Admin);
+
         var ticket = await CreateTicketAsync(customer);
-        var updated = await UpdateTicketAsync(admin, ticket, new
-        {
-            title = "Admin title",
-            description = "Admin description",
-            categoryId = 1,
-            priorityId = 4,
-            status = "Resolved",
-            assignedToId = _fixture.UserId(Manager)
-        });
+
+        Assert.Null(ticket.AssignedToId);
+
+        // Act
+        var updated = await UpdateTicketAsync(
+            admin,
+            ticket,
+            new
+            {
+                title = "Admin title",
+                description = "Admin description",
+                categoryId = 1,
+                priorityId = 4,
+                status = "InProgress"
+            });
+
+        // Assert: permitted changes.
         Assert.Equal("Admin title", updated.Title);
         Assert.Equal("Admin description", updated.Description);
-        Assert.Equal(TicketStatus.Resolved, updated.Status);
         Assert.Equal(1, updated.CategoryId);
         Assert.Equal(4, updated.PriorityId);
-        Assert.Equal(_fixture.UserId(Manager), updated.AssignedToId);
+        Assert.Equal(TicketStatus.InProgress, updated.Status);
+
+        // Assert: protected fields remain unchanged.
+        Assert.Equal(ticket.Id, updated.Id);
         Assert.Equal(ticket.CreatedById, updated.CreatedById);
         Assert.Equal(ticket.TicketNumber, updated.TicketNumber);
-        await AssertRejectedUnchangedAsync(admin, updated, new { createdById = _fixture.UserId(Admin) }, HttpStatusCode.BadRequest);
-        await AssertRejectedUnchangedAsync(admin, updated, new { ticketNumber = "HD-FAKE" }, HttpStatusCode.BadRequest);
+        Assert.Equal(ticket.CreatedAt, updated.CreatedAt);
+        Assert.Equal(ticket.AssignedToId, updated.AssignedToId);
+        Assert.Equal(ticket.HandoverCount, updated.HandoverCount);
+        Assert.Equal(ticket.ClosureType, updated.ClosureType);
+
+        // Verify the persisted state matches the returned response.
+        Assert.Equal(updated, await ReadTicketAsync(admin, ticket.Id));
+
+        // Assert: overposting remains prohibited.
+        await AssertRejectedUnchangedAsync(
+            admin,
+            updated,
+            new { createdById = _fixture.UserId(Admin) },
+            HttpStatusCode.BadRequest);
+
+        await AssertRejectedUnchangedAsync(
+            admin,
+            updated,
+            new { ticketNumber = "HD-FAKE" },
+            HttpStatusCode.BadRequest);
+
+        await using var db = _fixture.CreateDbContext();
+
+        var auditEvents = await db.TicketAuditEvents
+            .AsNoTracking()
+            .Where(e => e.TicketId == ticket.Id)
+            .ToListAsync();
+
+        Assert.Equal(6, auditEvents.Count);
+
+        Assert.Single(auditEvents, e =>
+            e.EventType == TicketAuditEventType.TicketCreated);
+
+        var changes = auditEvents
+            .Where(e => e.EventType != TicketAuditEventType.TicketCreated)
+            .ToArray();
+
+        Assert.Equal(5, changes.Length);
+
+        Assert.Equal(
+            new[] { "Category", "Description", "Priority", "Status", "Title" },
+            changes.Select(e => e.FieldName).OrderBy(name => name).ToArray());
+
+        var categoryEvent = Assert.Single(changes, e => e.FieldName == "Category");
+
+        Assert.Equal(ticket.CategoryName, categoryEvent.OldValue);
+        Assert.Equal(updated.CategoryName, categoryEvent.NewValue);
+
+        var priorityEvent = Assert.Single(changes, e => e.FieldName == "Priority");
+
+        Assert.Equal(ticket.PriorityName, priorityEvent.OldValue);
+        Assert.Equal(updated.PriorityName, priorityEvent.NewValue);
+
+        var statusEvent = Assert.Single(changes, e => e.FieldName == "Status");
+
+        Assert.Equal(
+            TicketAuditEventType.StatusChanged,
+            statusEvent.EventType);
+
+        Assert.Equal("New", statusEvent.OldValue);
+        Assert.Equal("InProgress", statusEvent.NewValue);
+
+        Assert.All(changes, auditEvent =>
+        {
+            Assert.Equal(
+                _fixture.UserId(Admin),
+                auditEvent.ActorUserId);
+
+            Assert.Equal(AppRoles.Admin, auditEvent.ActorRole);
+            Assert.Equal(updated.UpdatedAt, auditEvent.OccurredAt);
+            Assert.True(auditEvent.IsPublic);
+        });
+
     }
+
+
+    [Theory]
+    [InlineData(Agent, "Resolved")]
+    [InlineData(Manager, "Closed")]
+    [InlineData(Admin, "Reopened")]
+    [InlineData(Admin, "Resolved")]
+    public async Task Patch_rejects_illegal_workflow_transition(
+    string key,
+    string targetStatus)
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var staff = await _fixture.LoginAsync(key);
+
+        var ticket = await CreateTicketAsync(customer);
+
+        var workingTicket = await UpdateTicketAsync(
+            staff,
+            ticket,
+            new { status = "InProgress" });
+
+        Assert.Equal(
+            TicketStatus.InProgress,
+            workingTicket.Status);
+
+        // Act and assert
+        await AssertRejectedUnchangedAsync(
+            staff,
+            workingTicket,
+            new
+            {
+                status = targetStatus,
+                priorityId = 4
+            },
+            HttpStatusCode.Conflict);
+    }
+
 
     [Fact]
     public async Task Parallel_creations_allocate_distinct_numbers_and_persist_all_tickets()
@@ -378,8 +598,10 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         var interceptor = new BeforeFirstSaveInterceptor(async cancellationToken =>
         {
             var agentService = new TicketService(
-                     agentDb,
-                    new SqlServerTicketNumberGenerator(agentDb));
+                                 agentDb,
+                                 new SqlServerTicketNumberGenerator(agentDb),
+                                 TimeProvider.System,
+                                 new TicketAuditRecorder(agentDb));
             var result = await agentService.UpdateAsync(ticket.Id,
                 new UpdateTicketRequestDto(Status: TicketStatus.InProgress, RowVersion: ticket.RowVersion),
                 new TicketCaller(_fixture.UserId(Agent), AppRoles.Agent), cancellationToken);
@@ -387,8 +609,10 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         });
         await using var customerDb = _fixture.CreateDbContext(interceptor);
         var customerService = new TicketService(
-                 customerDb,
-                 new SqlServerTicketNumberGenerator(customerDb));
+                                     customerDb,
+                                     new SqlServerTicketNumberGenerator(customerDb),
+                                     TimeProvider.System,
+                                     new TicketAuditRecorder(customerDb));
 
         var conflict = await customerService.UpdateAsync(ticket.Id,
             new UpdateTicketRequestDto(Title: "Stale customer change", RowVersion: ticket.RowVersion),
@@ -398,12 +622,124 @@ public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Equal(TicketResultStatus.Conflict, conflict.Status);
         Assert.Null(conflict.Value);
         Assert.Empty(customerDb.ChangeTracker.Entries<Ticket>());
+
+        Assert.Empty(
+            customerDb.ChangeTracker.Entries<TicketAuditEvent>());
+
+        Assert.False(customerDb.ChangeTracker.HasChanges());
+
+        // Verify that the failed command cannot be persisted later.
+        Assert.Equal(0, await customerDb.SaveChangesAsync());
+
         await using var verificationDb = _fixture.CreateDbContext();
         var stored = await verificationDb.Tickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
         Assert.Equal(TicketStatus.InProgress, stored.Status);
         Assert.Equal(ticket.Title, stored.Title);
         Assert.Equal(8, stored.RowVersion.Length);
         Assert.False(beforeVersion.SequenceEqual(stored.RowVersion));
+
+        var auditEvents = await verificationDb.TicketAuditEvents
+    .AsNoTracking()
+    .Where(e => e.TicketId == ticket.Id)
+    .ToListAsync();
+
+        Assert.Equal(2, auditEvents.Count);
+
+        var creationEvent = Assert.Single(auditEvents, e =>
+                e.EventType == TicketAuditEventType.TicketCreated);
+
+        Assert.Equal(
+            _fixture.UserId(Customer),
+            creationEvent.ActorUserId);
+
+        var statusEvent = Assert.Single(auditEvents, e =>
+                e.EventType == TicketAuditEventType.StatusChanged);
+
+        Assert.Equal(
+            _fixture.UserId(Agent),
+            statusEvent.ActorUserId);
+
+        Assert.Equal("Status", statusEvent.FieldName);
+        Assert.Equal("New", statusEvent.OldValue);
+        Assert.Equal("InProgress", statusEvent.NewValue);
+
+        Assert.True(statusEvent.IsPublic);
+
+        Assert.Equal(stored.UpdatedAt, statusEvent.OccurredAt);
+
+        Assert.DoesNotContain(
+            auditEvents,
+            e => e.EventType == TicketAuditEventType.MetadataChanged);
+    }
+
+    [Fact]
+    public async Task Patch_no_op_preserves_version_and_rejects_stale_replay()
+    {
+        // Arrange
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var agent = await _fixture.LoginAsync(Agent);
+
+        var original = await CreateTicketAsync(customer);
+
+        var updated = await UpdateTicketAsync(
+            agent,
+            original,
+            new { priorityId = 4 });
+
+        // Act: submit the same values with the current version.
+        using var noOpResponse = await agent.PatchAsJsonAsync(
+            $"{Tickets}/{updated.Id}",
+            new
+            {
+                priorityId = updated.PriorityId,
+                status = updated.Status.ToString(),
+                rowVersion = updated.RowVersion
+            });
+
+        // Assert: successful no-op with unchanged representation.
+        Assert.Equal(HttpStatusCode.OK, noOpResponse.StatusCode);
+
+        var noOpDetail = await ReadDetailAsync(noOpResponse);
+
+        Assert.Equal(updated, noOpDetail);
+
+        // Act: submit the same values with an outdated version.
+        using var staleResponse = await agent.PatchAsJsonAsync(
+            $"{Tickets}/{updated.Id}",
+            new
+            {
+                priorityId = updated.PriorityId,
+                rowVersion = original.RowVersion
+            });
+
+        // Assert: stale no-op requests are still rejected.
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            staleResponse.StatusCode);
+
+        Assert.Equal(
+            updated,
+            await ReadTicketAsync(agent, updated.Id));
+
+        // Assert: no extra audit events.
+        await using var db = _fixture.CreateDbContext();
+
+        var auditEvents = await db.TicketAuditEvents
+            .AsNoTracking()
+            .Where(e => e.TicketId == updated.Id)
+            .ToListAsync();
+
+        Assert.Equal(2, auditEvents.Count);
+
+        Assert.Single(auditEvents, e =>
+            e.EventType == TicketAuditEventType.TicketCreated);
+
+        var metadataEvent = Assert.Single(auditEvents, e =>
+                e.EventType == TicketAuditEventType.MetadataChanged);
+
+        Assert.Equal("Priority", metadataEvent.FieldName);
+        Assert.Equal(original.PriorityName, metadataEvent.OldValue);
+        Assert.Equal(updated.PriorityName, metadataEvent.NewValue);
     }
 
     [Fact]

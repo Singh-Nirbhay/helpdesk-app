@@ -10,7 +10,6 @@ public record CreateTicketRequestDto(
     int CategoryId,
     int PriorityId
 );
-
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record UpdateTicketRequestDto(
     string? Title = null,
@@ -18,7 +17,6 @@ public record UpdateTicketRequestDto(
     int? CategoryId = null,
     int? PriorityId = null,
     TicketStatus? Status = null,
-    string? AssignedToId = null,
     string? RowVersion = null
 );
 public record TicketListItemDto(
@@ -31,7 +29,9 @@ public record TicketListItemDto(
     string CreatedByName,
     string? AssignedToName,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    ClosureType? ClosureType,
+    int HandoverCount
 );
 
 public record TicketDetailDto(
@@ -50,5 +50,7 @@ public record TicketDetailDto(
     int PriorityId,
     string CreatedById,
     string? AssignedToId,
-    string RowVersion
+    string RowVersion,
+    ClosureType? ClosureType,
+    int HandoverCount
 );

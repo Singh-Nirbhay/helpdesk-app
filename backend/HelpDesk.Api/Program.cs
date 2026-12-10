@@ -181,6 +181,8 @@ builder.Services.AddScoped<
     ITicketNumberGenerator,
     SqlServerTicketNumberGenerator>();
 
+builder.Services.AddScoped<ITicketAuditRecorder, TicketAuditRecorder>();
+
 builder.Services.AddScoped<ITicketService, TicketService>();
 
 //Registering the option pattern

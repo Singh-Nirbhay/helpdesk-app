@@ -173,7 +173,9 @@ public sealed class TicketsControllerTests : IDisposable
             PriorityId: 1,
             CreatedById: UserId,
             AssignedToId: null,
-            RowVersion: Version);
+            RowVersion: Version,
+            ClosureType: null,
+            HandoverCount: 0);
     }
 
     public void Dispose() => _provider.Dispose();
