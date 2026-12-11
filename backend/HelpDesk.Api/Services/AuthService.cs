@@ -209,11 +209,12 @@ public class AuthService : IAuthService
             new JwtSecurityTokenHandler().WriteToken(token);
 
         return new AuthResponseDto(
-            accessToken,
-            expiresAt,
-            email,
-            user.FullName,
-            role);
+            AccessToken: accessToken,
+            ExpiresAtUtc: expiresAt,
+            Email: email,
+            FullName: user.FullName,
+            Role: role,
+            UserId: user.Id);
     }
 
     private static RegistrationResult RegistrationFailed()

@@ -23,7 +23,7 @@ using static HelpDesk.Tests.Integration.TicketTestFixture;
 namespace HelpDesk.Tests.Integration;
 
 [Trait("Category", "TicketIntegration")]
-public sealed class TicketApiTests : IClassFixture<TicketTestFixture>
+public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
 {
     private const string Tickets = "/api/tickets";
     private static readonly JsonSerializerOptions TicketJsonOptions =

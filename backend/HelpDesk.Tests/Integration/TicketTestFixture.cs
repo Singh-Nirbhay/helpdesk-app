@@ -135,20 +135,49 @@ public sealed class TicketTestFixture : IDisposable
         });
     }
 
+    public Task<HttpResponseMessage> PostSeededLoginAsync(
+    HttpClient client,
+    string key)
+    {
+        return client.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequestDto(
+                EmailFor(key),
+                TestPassword));
+    }
+
     public async Task<HttpClient> LoginAsync(string key)
     {
         var client = await AnonymousClientAsync();
+
         try
         {
-            using var response = await client.PostAsJsonAsync("/api/auth/login", new
-            {
-                email = EmailFor(key),
-                password = TestPassword
-            });
+            using var response = await PostSeededLoginAsync(
+                client,
+                key);
+
             response.EnsureSuccessStatusCode();
-            var auth = await response.Content.ReadFromJsonAsync<AuthResponseDto>()
-                ?? throw new InvalidOperationException("Missing login response.");
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+            var auth = await response.Content
+                .ReadFromJsonAsync<AuthResponseDto>()
+                ?? throw new InvalidOperationException(
+                    "Missing login response.");
+
+            if (string.IsNullOrWhiteSpace(auth.UserId)
+                || !string.Equals(
+                    UserId(key),
+                    auth.UserId,
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Login response identity does not match the seeded user.");
+            }
+
+            client.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue(
+                    "Bearer",
+                    auth.AccessToken);
+
             return client;
         }
         catch
