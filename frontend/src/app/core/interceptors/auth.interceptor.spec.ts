@@ -1,10 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 
-import {
-  HttpClient,
-  provideHttpClient,
-  withInterceptors
-} from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 
 import {
   HttpTestingController,
@@ -14,14 +10,7 @@ import {
 import { provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi
-} from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authInterceptor } from './auth.interceptor';
 import { AuthService } from '../services/auth.service';
@@ -40,15 +29,14 @@ describe('authInterceptor', () => {
     expiresAtUtc: '2099-01-01T00:00:00Z',
     email: 'agent@helpdesk.local',
     fullName: 'Demo Agent',
-    role: 'Agent'
+    role: 'Agent',
+    userId: 'agent-1'
   };
 
   const authMock = {
     session: vi.fn(() => currentSession),
 
-    getToken: vi.fn(() =>
-      currentSession?.accessToken ?? null
-    ),
+    getToken: vi.fn(() => currentSession?.accessToken ?? null),
 
     logout: vi.fn(async () => {
       currentSession = null;
@@ -66,9 +54,7 @@ describe('authInterceptor', () => {
       providers: [
         provideRouter([]),
 
-        provideHttpClient(
-          withInterceptors([authInterceptor])
-        ),
+        provideHttpClient(withInterceptors([authInterceptor])),
 
         provideHttpClientTesting(),
 
@@ -81,9 +67,7 @@ describe('authInterceptor', () => {
 
     http = TestBed.inject(HttpClient);
 
-    httpTesting = TestBed.inject(
-      HttpTestingController
-    );
+    httpTesting = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => {
@@ -96,30 +80,28 @@ describe('authInterceptor', () => {
     }
   });
 
-  it.each([
-    '/auth/me',
-    '/tickets'
-  ])('attaches the token to protected API endpoint %s', async endpoint => {
-    // Arrange
-    const url = `${apiUrl}${endpoint}`;
+  it.each(['/auth/me', '/tickets'])(
+    'attaches the token to protected API endpoint %s',
+    async (endpoint) => {
+      // Arrange
+      const url = `${apiUrl}${endpoint}`;
 
-    // Act
-    const result = firstValueFrom(http.get(url));
+      // Act
+      const result = firstValueFrom(http.get(url));
 
-    const request = httpTesting.expectOne({
-      method: 'GET',
-      url
-    });
+      const request = httpTesting.expectOne({
+        method: 'GET',
+        url
+      });
 
-    // Assert
-    expect(
-      request.request.headers.get('Authorization')
-    ).toBe('Bearer test-token');
+      // Assert
+      expect(request.request.headers.get('Authorization')).toBe('Bearer test-token');
 
-    request.flush({});
+      request.flush({});
 
-    await result;
-  });
+      await result;
+    }
+  );
 
   it('does not attach a token without a session', async () => {
     currentSession = null;
@@ -130,47 +112,41 @@ describe('authInterceptor', () => {
 
     const request = httpTesting.expectOne(url);
 
-    expect(
-      request.request.headers.has('Authorization')
-    ).toBe(false);
+    expect(request.request.headers.has('Authorization')).toBe(false);
 
     request.flush({});
 
     await result;
   });
 
-  it.each([
-    'https://example.com/data',
-    `${apiUrl}-other/data`
-  ])('leaves unrelated requests untouched: %s', async url => {
-    const result = firstValueFrom(http.get(url));
+  it.each(['https://example.com/data', `${apiUrl}-other/data`])(
+    'leaves unrelated requests untouched: %s',
+    async (url) => {
+      const result = firstValueFrom(http.get(url));
 
-    const assertion = expect(result).rejects
-      .toMatchObject({ status: 401 });
+      const assertion = expect(result).rejects.toMatchObject({ status: 401 });
 
-    const request = httpTesting.expectOne(url);
+      const request = httpTesting.expectOne(url);
 
-    expect(
-      request.request.headers.has('Authorization')
-    ).toBe(false);
+      expect(request.request.headers.has('Authorization')).toBe(false);
 
-    request.flush(null, {
-      status: 401,
-      statusText: 'Unauthorized'
-    });
+      request.flush(null, {
+        status: 401,
+        statusText: 'Unauthorized'
+      });
 
-    await assertion;
+      await assertion;
 
-    expect(authMock.logout).not.toHaveBeenCalled();
-  });
+      expect(authMock.logout).not.toHaveBeenCalled();
+    }
+  );
 
   it('logs out when a protected API returns 401', async () => {
     const url = `${apiUrl}/auth/me`;
 
     const result = firstValueFrom(http.get(url));
 
-    const assertion = expect(result).rejects
-      .toMatchObject({ status: 401 });
+    const assertion = expect(result).rejects.toMatchObject({ status: 401 });
 
     httpTesting.expectOne(url).flush(null, {
       status: 401,
@@ -183,20 +159,16 @@ describe('authInterceptor', () => {
     expect(currentSession).toBeNull();
   });
 
-  it.each([
-    '/auth/login',
-    '/auth/register?source=test'
-  ])(
+  it.each(['/auth/login', '/auth/register?source=test'])(
     'omits the token and preserves the session for 401 from %s',
-    async endpoint => {
+    async (endpoint) => {
       // Arrange
       const url = `${apiUrl}${endpoint}`;
 
       // Act
       const result = firstValueFrom(http.post(url, {}));
 
-      const assertion = expect(result).rejects
-        .toMatchObject({ status: 401 });
+      const assertion = expect(result).rejects.toMatchObject({ status: 401 });
 
       const request = httpTesting.expectOne({
         method: 'POST',
@@ -211,9 +183,7 @@ describe('authInterceptor', () => {
       await assertion;
 
       // Assert
-      expect(
-        request.request.headers.has('Authorization')
-      ).toBe(false);
+      expect(request.request.headers.has('Authorization')).toBe(false);
 
       expect(authMock.logout).not.toHaveBeenCalled();
 
@@ -226,8 +196,7 @@ describe('authInterceptor', () => {
 
     const result = firstValueFrom(http.get(url));
 
-    const assertion = expect(result).rejects
-      .toMatchObject({ status: 403 });
+    const assertion = expect(result).rejects.toMatchObject({ status: 403 });
 
     httpTesting.expectOne(url).flush(null, {
       status: 403,
@@ -240,46 +209,58 @@ describe('authInterceptor', () => {
     expect(currentSession).toBe(session);
   });
 
-  it('does not clear a newer session for an older 401', async () => {
-    // Arrange
-    const url = `${apiUrl}/tickets`;
+  it.each([
+    {
+      name: 'same user after reauthentication',
+      userId: 'agent-1',
+      email: 'agent@helpdesk.local',
+      fullName: 'Demo Agent'
+    },
+    {
+      name: 'different user with the same role',
+      userId: 'agent-2',
+      email: 'second-agent@example.test',
+      fullName: 'Second Agent'
+    }
+  ])(
+    'preserves the newer session for an older 401: $name',
+    async ({ userId, email, fullName }) => {
+      const url = `${apiUrl}/tickets`;
 
-    // Act
-    const result = firstValueFrom(http.get(url));
+      const result = firstValueFrom(http.get(url));
 
-    const assertion = expect(result).rejects
-      .toMatchObject({ status: 401 });
+      const assertion = expect(result).rejects.toMatchObject({ status: 401 });
 
-    const request = httpTesting.expectOne({
-      method: 'GET',
-      url
-    });
+      const request = httpTesting.expectOne({
+        method: 'GET',
+        url
+      });
 
-    expect(
-      request.request.headers.get('Authorization')
-    ).toBe('Bearer test-token');
+      expect(request.request.headers.get('Authorization')).toBe('Bearer test-token');
 
-    // Simulate another successful login while the
-    // previous request is still in progress.
-    const newSession: AuthResponse = {
-      ...session,
-      accessToken: 'new-test-token'
-    };
+      const newSession: AuthResponse = {
+        ...session,
+        accessToken: 'new-test-token',
+        userId,
+        email,
+        fullName
+      };
 
-    currentSession = newSession;
+      currentSession = newSession;
 
-    request.flush(null, {
-      status: 401,
-      statusText: 'Unauthorized'
-    });
+      // The original request now returns Unauthorized.
+      request.flush(null, {
+        status: 401,
+        statusText: 'Unauthorized'
+      });
 
-    await assertion;
+      await assertion;
 
-    // Assert
-    expect(authMock.logout).not.toHaveBeenCalled();
-
-    expect(currentSession).toBe(newSession);
-
-    expect(authMock.getToken()).toBe('new-test-token');
-  });
+      expect(authMock.logout).not.toHaveBeenCalled();
+      expect(currentSession).toBe(newSession);
+      expect(currentSession?.userId).toBe(userId);
+      expect(currentSession?.role).toBe('Agent');
+      expect(authMock.getToken()).toBe('new-test-token');
+    }
+  );
 });

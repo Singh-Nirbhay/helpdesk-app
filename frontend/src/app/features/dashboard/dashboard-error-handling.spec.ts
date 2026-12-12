@@ -151,14 +151,15 @@ describe('Dashboard error ownership', () => {
             const http = inject(HttpClient);
 
             const session = signal<AuthResponse | null>({
-              accessToken: 'test-token',
-              email: currentUser.email,
-              fullName: 'Test Customer',
-              role: 'Customer',
-              expiresAtUtc: new Date(
-                Date.now() + 60 * 60 * 1000
-              ).toISOString()
-            });
+                    accessToken: 'test-token',
+                    email: currentUser.email,
+                    fullName: 'Test Customer',
+                    role: 'Customer',
+                    expiresAtUtc: new Date(
+                      Date.now() + 60 * 60 * 1000
+                    ).toISOString(),
+                    userId: currentUser.id
+                  });
 
             return {
               session: session.asReadonly(),

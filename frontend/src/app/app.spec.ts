@@ -34,7 +34,9 @@ describe('App', () => {
     expiresAtUtc: '2099-01-01T00:00:00Z',
     email: 'agent@helpdesk.local',
     fullName: 'Demo Agent',
-    role: 'Agent'
+    role: 'Agent',
+    userId: 'demo-user-1'
+
   };
 
   const authMock = {

@@ -45,12 +45,13 @@ describe('RegisterComponent', () => {
   };
 
   const response: AuthResponse = {
-    accessToken: 'test-access-token',
-    expiresAtUtc: '2099-01-01T00:00:00Z',
-    email: validPayload.email,
-    fullName: validPayload.fullName,
-    role: 'Customer'
-  };
+  accessToken: 'test-access-token',
+  expiresAtUtc: '2099-01-01T00:00:00Z',
+  email: validPayload.email,
+  fullName: validPayload.fullName,
+  role: 'Customer',
+  userId: 'customer-1'
+};
 
   beforeEach(() => {
     response$ = new Subject<AuthResponse>();

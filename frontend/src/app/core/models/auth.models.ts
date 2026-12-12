@@ -21,6 +21,7 @@ export interface AuthResponse {
   readonly email: string;
   readonly fullName: string;
   readonly role: AppRole;
+  readonly userId: string;
 }
 
 export interface CurrentUser {

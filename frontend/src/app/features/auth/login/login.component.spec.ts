@@ -41,12 +41,13 @@ describe('LoginComponent', () => {
   };
 
   const response: AuthResponse = {
-    accessToken: 'test-token',
-    expiresAtUtc: '2099-01-01T00:00:00Z',
-    email: credentials.email,
-    fullName: 'Demo Agent',
-    role: 'Agent'
-  };
+  accessToken: 'test-token',
+  expiresAtUtc: '2099-01-01T00:00:00Z',
+  email: credentials.email,
+  fullName: 'Demo Agent',
+  role: 'Agent',
+  userId: 'agent-1'
+};
 
   beforeEach(() => {
     response$ = new Subject<AuthResponse>();
