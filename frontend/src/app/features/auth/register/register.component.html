@@ -179,6 +179,43 @@
 
       </div>
 
+
+      <!-- Confirm password -->
+
+      <div class="form-field">
+
+        <label for="register-confirm-password">
+          Confirm password
+        </label>
+
+        <input id="register-confirm-password"
+               type="password"
+               formControlName="confirmPassword"
+               autocomplete="new-password"
+               placeholder="Re-enter your password"
+               required
+               [readOnly]="isSubmitting()"
+               [attr.aria-invalid]="shouldShowConfirmPasswordError()"
+               aria-describedby="register-confirm-password-error" />
+
+        <div id="register-confirm-password-error"
+             class="field-error">
+
+          @if (shouldShowConfirmPasswordError()) {
+
+          @if (form.controls.confirmPassword.hasError('required')) {
+          <p>Please confirm your password.</p>
+          } @else if (form.hasError('passwordMismatch')) {
+          <p>Passwords do not match.</p>
+          }
+
+          }
+
+        </div>
+
+      </div>
+
+
       <!-- Submit -->
 
       <button type="submit"
