@@ -6,7 +6,9 @@
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "audit:prod": "npm audit --omit=dev",
+    "audit:dev": "npm audit"
   },
   "private": true,
   "packageManager": "npm@11.21.3",
