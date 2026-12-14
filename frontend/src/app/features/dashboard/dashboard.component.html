@@ -1,15 +1,23 @@
-<section class="dashboard">
+
+<section class="dashboard"
+         aria-labelledby="dashboard-heading">
 
   <header class="dashboard-header">
-    <h1>Dashboard</h1>
-    <p>Welcome to the HelpDesk application.</p>
+    <h1 id="dashboard-heading">Dashboard</h1>
+
+    <p>
+      View your account information and access your
+      support workspace.
+    </p>
   </header>
 
   @let profile = profileState();
 
   @switch (profile.kind) {
+
   @case ('loading') {
-  <div class="dashboard-profile-loading"
+  <div class="dashboard-profile-loading notice"
+       data-tone="info"
        role="status">
     Loading profile information...
   </div>
@@ -17,35 +25,64 @@
 
   @case ('ready') {
   <section id="dashboard-profile-ready"
-           class="identity-card"
+           class="identity-card surface-card"
            aria-labelledby="identity-heading">
 
-    <h2 id="identity-heading">
-      Authenticated account
-    </h2>
+    <header class="identity-header">
 
-    <p class="identity-description">
-      Identity retrieved from the protected API.
-    </p>
+      <span class="identity-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"
+             fill="none"
+             focusable="false"
+             aria-hidden="true">
+
+          <circle cx="12"
+                  cy="8"
+                  r="3"
+                  stroke="currentColor"
+                  stroke-width="1.5" />
+
+          <path d="M5 20v-2a7 7 0 0 1 14 0v2"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round" />
+
+        </svg>
+      </span>
+
+      <div>
+        <h2 id="identity-heading">
+          Authenticated account
+        </h2>
+
+        <p class="identity-description">
+          Account information retrieved from the
+          protected API.
+        </p>
+      </div>
+
+    </header>
 
     <dl class="identity-details">
 
-      <div>
-        <dt>User ID</dt>
-        <dd>{{ profile.user.id }}</dd>
-      </div>
-
-      <div>
+      <div class="identity-field">
         <dt>Email address</dt>
         <dd>{{ profile.user.email }}</dd>
       </div>
 
-      <div>
+      <div class="identity-field">
         <dt>Role</dt>
         <dd>
-          <span class="role-badge">
+          <span class="badge">
             {{ profile.user.role }}
           </span>
+        </dd>
+      </div>
+
+      <div class="identity-field identity-field--full">
+        <dt>User ID</dt>
+        <dd class="identity-id">
+          {{ profile.user.id }}
         </dd>
       </div>
 
@@ -55,7 +92,8 @@
   }
 
   @case ('error') {
-  <div class="dashboard-profile-error"
+  <div class="dashboard-profile-error notice"
+       data-tone="error"
        role="alert">
 
     <p>{{ profile.message }}</p>
@@ -72,7 +110,8 @@
   }
 
   @case ('unavailable') {
-  <div class="dashboard-profile-recovery">
+  <div class="dashboard-profile-recovery notice"
+       data-tone="info">
 
     <p role="status">
       Profile information is not currently loaded.
@@ -88,6 +127,7 @@
 
   </div>
   }
+
   }
 
 </section>
