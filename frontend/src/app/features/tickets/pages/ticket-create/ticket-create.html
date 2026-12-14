@@ -14,7 +14,9 @@
 
   @if (submission.kind === 'created') {
 
-  <div class="state-panel" role="status">
+  <div class="state-panel notice"
+       data-tone="success"
+       role="status">
     <h2>Ticket created successfully</h2>
 
     <a [routerLink]="['/tickets', submission.ticketId]"
@@ -28,13 +30,17 @@
   @switch (lookup.kind) {
 
   @case ('loading') {
-  <div class="state-panel" role="status">
+  <div class="state-panel notice"
+       data-tone="info"
+       role="status">
     Loading categories and priorities...
   </div>
   }
 
   @case ('error') {
-  <div class="state-panel error-panel ticket-create-lookup-error" role="alert">
+  <div class="state-panel error-panel ticket-create-lookup-error notice"
+       data-tone="error"
+       role="alert">
     <p>{{ lookup.message }}</p>
 
     <button type="button"
@@ -46,7 +52,8 @@
   }
 
   @case ('unavailable') {
-  <div class="ticket-create-lookup-recovery recovery-panel"
+  <div class="ticket-create-lookup-recovery recovery-panel notice"
+       data-tone="info"
        role="status">
 
     <p>Ticket options are not currently loaded.</p>
@@ -62,15 +69,21 @@
 
   @case ('ready') {
 
-  <form class="ticket-form"
+  <form class="ticket-form surface-card"
         [formGroup]="form"
         (ngSubmit)="submit()"
         [attr.aria-busy]="isSaving()"
         novalidate>
 
+    <header class="form-heading">
+      <h2>Ticket details</h2>
+      <p>All fields are required.</p>
+    </header>
+
     @if (submission.kind === 'error') {
     <div id="ticket-create-form-error"
-         class="submission-error"
+         class="submission-error notice"
+         data-tone="error"
          role="alert">
       {{ submission.message }}
     </div>
@@ -80,13 +93,15 @@
 
     @if (submission.message; as message) {
     <div id="ticket-create-form-error"
-         class="submission-error"
+         class="submission-error notice"
+         data-tone="error"
          role="alert">
       {{ message }}
     </div>
     }
 
-    <div class="ticket-create-submission-recovery recovery-panel"
+    <div class="ticket-create-submission-recovery recovery-panel notice"
+         data-tone="warning"
          role="status">
 
       <p>
