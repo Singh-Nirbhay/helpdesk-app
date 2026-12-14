@@ -1,14 +1,17 @@
-<section class="auth-page">
-  <div class="auth-card">
+<section class="auth-page auth-page--register"
+         aria-labelledby="register-heading">
+
+  <div class="auth-card surface-card">
 
     <header class="auth-header">
-      <h1>Create an account</h1>
-      <p>Register to access the HelpDesk application.</p>
+      <h1 id="register-heading">Create an account</h1>
+      <p>Get started with HelpDesk.</p>
     </header>
 
     @if (errorMessage(); as message) {
     <div id="register-form-error"
-         class="form-error"
+         class="form-error notice"
+         data-tone="error"
          role="alert">
       {{ message }}
     </div>
@@ -179,7 +182,7 @@
       <!-- Submit -->
 
       <button type="submit"
-              class="submit-button"
+              class="submit-button primary-button"
               [disabled]="isSubmitting()">
         @if (isSubmitting()) {
         Creating account...

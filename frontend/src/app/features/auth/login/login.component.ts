@@ -41,7 +41,7 @@ import {
   standalone: true,
   imports: [ReactiveFormsModule, RouterLink],
   templateUrl: './login.component.html',
-  styleUrl: './login.component.css',
+  styleUrl: '../auth-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class LoginComponent {

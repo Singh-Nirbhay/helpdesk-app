@@ -68,7 +68,7 @@ const passwordComplexityValidator: ValidatorFn = control => {
   standalone: true,
   imports: [ReactiveFormsModule, RouterLink],
   templateUrl: './register.component.html',
-  styleUrl: './register.component.css',
+  styleUrl: '../auth-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class RegisterComponent {
