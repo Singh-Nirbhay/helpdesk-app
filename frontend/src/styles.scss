@@ -84,6 +84,13 @@
 
 /* 2. Document foundation */
 
+
+@media (min-width: 960px) and (min-height: 600px) {
+  html {
+    scroll-padding-block-start: max(72px, 5rem);
+  }
+}
+
 body {
   margin: 0;
   min-height: 100vh;

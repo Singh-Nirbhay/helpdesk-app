@@ -1,99 +1,159 @@
+
 <div class="app-shell">
+
+  <a class="skip-link primary-button"
+     href="#main-content"
+     (click)="$event.preventDefault(); mainContent.focus()">
+    Skip to main content
+  </a>
+
   <header class="app-header">
+    <div class="app-header-inner">
 
-    <a routerLink="/dashboard" class="app-brand">
-      HelpDesk Application
-    </a>
+      <a routerLink="/dashboard" class="app-brand">
 
-    @if (authService.isAuthenticated()) {
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"
+               fill="none"
+               focusable="false"
+               aria-hidden="true">
 
-    <nav class="app-navigation" aria-label="Main navigation">
-      <a routerLink="/dashboard"
-         routerLinkActive="active"
-         ariaCurrentWhenActive="page">
-        Dashboard
-      </a>
+            <path d="M7 5V19M17 5V19M7 12H17"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                  stroke-linecap="round" />
 
-      <a routerLink="/tickets"
-         routerLinkActive="active"
-         ariaCurrentWhenActive="page">
-        Tickets
-      </a>
-    </nav>
-
-    @if (authService.session(); as session) {
-    <div class="account-section">
-
-      <div class="account-details">
-        <span class="account-name">
-          {{ session.fullName }}
+          </svg>
         </span>
 
-        <span class="account-role">
-          {{ session.role }}
-        </span>
+        <span>HelpDesk</span>
+
+      </a>
+
+      @if (authService.isAuthenticated()) {
+
+      <nav class="app-navigation"
+           aria-label="Main navigation">
+
+        <a routerLink="/dashboard"
+           routerLinkActive="active"
+           ariaCurrentWhenActive="page">
+          Dashboard
+        </a>
+
+        <a routerLink="/tickets"
+           routerLinkActive="active"
+           ariaCurrentWhenActive="page">
+          Tickets
+        </a>
+
+      </nav>
+
+      @if (authService.session(); as session) {
+
+      <div class="account-section">
+
+        <div class="account-details">
+
+          <span class="account-name"
+                [attr.title]="session.fullName">
+            {{ session.fullName }}
+          </span>
+
+          <span class="account-role">
+            {{ session.role }}
+          </span>
+
+        </div>
+
+        <button type="button"
+                class="logout-button secondary-button"
+                (click)="logout()">
+          Logout
+        </button>
+
       </div>
 
-      <button type="button"
-              class="logout-button"
-              (click)="logout()">
-        Logout
-      </button>
+      }
 
-    </div>
-    }
+      } @else {
 
-    } @else {
-    <a routerLink="/login" class="login-link">
-      Sign in
-    </a>
-    }
+      <a routerLink="/login"
+         class="login-link primary-button">
+        Sign in
+      </a>
 
-  </header>
-
-  @if (notification(); as error) {
-  <section class="global-error-banner"
-           aria-label="Application error">
-
-    <div class="global-error-content"
-         role="alert">
-
-      <p class="global-error-message">
-        {{ error.message }}
-      </p>
-
-      @if (error.traceId) {
-      <p class="global-error-trace">
-        Trace ID:
-        <code>{{ error.traceId }}</code>
-      </p>
       }
 
     </div>
+  </header>
 
-    <button type="button"
-            class="notification-dismiss"
-            aria-label="Dismiss error notification"
-            (click)="dismissNotification()">
-      Dismiss
-    </button>
+  <div class="shell-feedback">
 
-  </section>
-  }
+    @if (notification(); as error) {
 
-  @if (!authService.isAuthenticated()) {
-  @if (logoutError(); as message) {
-  <div class="shell-error" role="alert">
-    {{ message }}
+    <section class="global-error-banner notice"
+             data-tone="error"
+             aria-label="Application error">
 
-    <a routerLink="/login">
-      Open sign-in page
-    </a>
+      <div class="global-error-content"
+           role="alert">
+
+        <p class="global-error-message">
+          {{ error.message }}
+        </p>
+
+        @if (error.traceId) {
+
+        <p class="global-error-trace">
+          Trace ID:
+          <code>{{ error.traceId }}</code>
+        </p>
+
+        }
+
+      </div>
+
+      <button type="button"
+              class="notification-dismiss secondary-button"
+              aria-label="Dismiss error notification"
+              (click)="dismissNotification()">
+        Dismiss
+      </button>
+
+    </section>
+
+    }
+
+    @if (!authService.isAuthenticated()) {
+
+    @if (logoutError(); as message) {
+
+    <div class="shell-error notice"
+         data-tone="error"
+         role="alert">
+
+      {{ message }}
+
+      <a routerLink="/login">
+        Open sign-in page
+      </a>
+
+    </div>
+
+    }
+
+    }
+
   </div>
-  }
-  }
 
-  <main class="app-content">
+  <main #mainContent
+        id="main-content"
+        class="app-content"
+        tabindex="-1">
+
     <router-outlet></router-outlet>
+
   </main>
+
 </div>
