@@ -64,7 +64,9 @@ const ticket: TicketListItemDto = {
   createdByName: 'Test Customer',
   assignedToName: null,
   createdAt: '2026-12-01T10:00:00Z',
-  updatedAt: '2026-12-01T10:00:00Z'
+  updatedAt: '2026-12-01T10:00:00Z',
+  closureType: null,
+  handoverCount: 0
 };
 
 describe('TicketList error ownership', () => {

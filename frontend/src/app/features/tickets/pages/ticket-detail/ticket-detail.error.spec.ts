@@ -25,7 +25,10 @@ const ticket: TicketDetailDto = {
   categoryId: 2, categoryName: 'Technical', priorityId: 3, priorityName: 'High',
   status: 'New', createdById: 'customer-id', createdByName: 'Demo Customer',
   assignedToId: null, assignedToName: null,
-  createdAt: '2026-12-01T07:00:00Z', updatedAt: '2026-12-01T07:00:00Z',
+  createdAt: '2026-12-01T07:00:00Z',
+  updatedAt: '2026-12-01T07:00:00Z',
+  closureType: null,
+  handoverCount: 0,
   rowVersion: 'AAAAAAAAB9M='
 };
 const freshTicket: TicketDetailDto = {
@@ -82,20 +85,28 @@ describe('TicketDetail error ownership', () => {
     if (!target) throw new Error(`Missing element: ${selector}`);
     return target;
   }
+  function completeLoad(
+    value: TicketDetailDto = ticket,
+    lookupExpectation: 'required' | 'not-requested' = 'required'
+  ): void {
+    http.expectOne({
+      method: 'GET',
+      url: ticketUrl
+    }).flush(value);
 
-  function completeLoad(value: TicketDetailDto = ticket): void {
-    http.expectOne({ method: 'GET', url: ticketUrl }).flush(value);
-    if (role() !== 'Customer' || value.status === 'New') {
-      http.expectOne({ method: 'GET', url: lookupsUrl }).flush(lookups);
-      if (role() !== 'Customer') {
-        http.expectOne({ method: 'GET', url: assigneesUrl }).flush([
-          { id: 'agent-id', name: 'Demo Agent' }
-        ]);
-      }
+    if (lookupExpectation === 'required') {
+      http.expectOne({
+        method: 'GET',
+        url: lookupsUrl
+      }).flush(lookups);
+    } else {
+      http.expectNone(lookupsUrl);
     }
+
+    http.expectNone(assigneesUrl);
+
     harness.detectChanges();
   }
-
   async function renderReady(userRole: AppRole = 'Customer'): Promise<void> {
     await render(userRole);
     completeLoad();
@@ -204,19 +215,69 @@ describe('TicketDetail error ownership', () => {
     expect(element().querySelector('.ticket-detail-options-recovery')).toBeNull();
   });
 
-  it('keeps editing blocked when staff assignee loading fails', async () => {
-    await render('Agent');
-    http.expectOne(ticketUrl).flush(ticket);
-    http.expectOne(lookupsUrl).flush(lookups);
-    http.expectOne(assigneesUrl).error(new ProgressEvent('error'));
-    harness.detectChanges();
-    expect(element().textContent).toContain('HD-0001');
-    expect(element().querySelector('form')).toBeNull();
-    expect(element().querySelector('.ticket-detail-options-recovery')).not.toBeNull();
-    expect(localAlert()).toBeNull();
-    expect(notifications.notification()?.message).toContain('Unable to connect');
-  });
+it('keeps staff metadata editing independent of assignee lookup', async () => {
+  await render('Agent');
+  http.expectOne(ticketUrl).flush(ticket);
 
+  http.expectOne({
+    method: 'GET',
+    url: lookupsUrl
+  }).flush(lookups);
+
+  http.expectNone(assigneesUrl);
+
+  harness.detectChanges();
+
+  expect(element().textContent)
+    .toContain('HD-0001');
+
+  expect(element().querySelector('form'))
+    .not.toBeNull();
+
+  expect(element().querySelector('#edit-assignee'))
+    .toBeNull();
+
+  expect(
+    element().querySelector(
+      '.ticket-detail-options-recovery'
+    )
+  ).toBeNull();
+
+  expect(localAlert()).toBeNull();
+  expect(notifications.notification()).toBeNull();
+});
+  it.each([
+    'Customer',
+    'Agent',
+    'Manager',
+    'Admin'
+  ] as const)(
+    'keeps a closed ticket read-only without requesting edit lookups for %s',
+    async userRole => {
+      const closedTicket: TicketDetailDto = {
+        ...ticket,
+        status: 'Closed',
+        closureType: 'CustomerVerified'
+      };
+
+      await render(userRole);
+      completeLoad(closedTicket, 'not-requested');
+
+      expect(element().textContent)
+        .toContain(closedTicket.ticketNumber);
+
+      expect(element().textContent)
+        .toContain('Closed tickets cannot be modified.');
+
+      expect(element().querySelector('form'))
+        .toBeNull();
+
+      expect(localAlert()).toBeNull();
+      expect(notifications.notification()).toBeNull();
+
+      expectNoPatch();
+    }
+  );
   it('maps submitted validation errors and saves with the same version after correction', async () => {
     await renderReady();
     enterTitle('My draft');
@@ -269,38 +330,103 @@ describe('TicketDetail error ownership', () => {
     expectNoPatch();
   });
 
-  it('keeps hidden and non-submitted fields out of inline validation', async () => {
-    await renderReady('Agent');
-    selectOption('#edit-status', 'Open');
-    selectOption('#edit-assignee', 'Demo Agent');
-    submit();
-    const request = http.expectOne({ method: 'PATCH', url: ticketUrl });
-    expect(request.request.body).toEqual({ status: 'Open', assignedToId: 'agent-id', rowVersion: ticket.rowVersion });
-    request.flush({ errors: {
-      title: ['Title is not editable.'], priorityId: ['Priority not submitted.'],
-      status: ['Invalid status.'], assignedToId: ['Invalid assignee.'],
-      rowVersion: ['Invalid version.'], request: ['Review the request.']
-    } }, { status: 400, statusText: 'Bad Request' });
-    harness.detectChanges();
-    expect(find('[data-server-error="status"]').textContent).toContain('Invalid status.');
-    expect(find('[data-server-error="assignedToId"]').textContent).toContain('Invalid assignee.');
-    expect(localAlert()?.textContent).toContain('Title is not editable.');
-    expect(localAlert()?.textContent).toContain('Priority not submitted.');
-    expect(localAlert()?.textContent).toContain('Invalid version.');
-    expect(localAlert()?.textContent).toContain('Review the request.');
-    expect(localAlert()?.textContent).not.toContain('Invalid status.');
-    expect(element().querySelector('[data-server-error="priorityId"]')).toBeNull();
-    expect(notifications.notification()).toBeNull();
-    selectOption('#edit-status', 'Pending');
-    selectOption('#edit-assignee', 'Unassigned');
-    submit();
-    const corrected = http.expectOne({ method: 'PATCH', url: ticketUrl });
-    expect(corrected.request.body).toEqual({ status: 'Pending', rowVersion: ticket.rowVersion });
-    corrected.flush({ ...freshTicket, title: ticket.title, status: 'Pending' });
-    harness.detectChanges();
-    expect(element().textContent).toContain('Ticket updated successfully.');
+it('keeps hidden and non-submitted fields out of inline validation', async () => {
+  await renderReady('Agent');
+  selectOption('#edit-status', 'InProgress');
+
+  submit();
+
+  const request = http.expectOne({
+    method: 'PATCH',
+    url: ticketUrl
   });
 
+  expect(request.request.body).toStrictEqual({
+  status: 'InProgress',
+  rowVersion: ticket.rowVersion
+});
+
+  request.flush({
+    errors: {
+      title: ['Title is not editable.'],
+      priorityId: ['Priority not submitted.'],
+      status: ['Invalid status.'],
+      assignedToId: ['Invalid assignee.'],
+      rowVersion: ['Invalid version.'],
+      request: ['Review the request.']
+    }
+  }, {
+    status: 400,
+    statusText: 'Bad Request'
+  });
+
+  harness.detectChanges();
+
+  expect(
+    find('[data-server-error="status"]').textContent
+  ).toContain('Invalid status.');
+
+  expect(localAlert()?.textContent)
+    .toContain('Title is not editable.');
+
+  expect(localAlert()?.textContent)
+    .toContain('Priority not submitted.');
+
+  expect(localAlert()?.textContent)
+    .toContain('Invalid assignee.');
+
+  expect(localAlert()?.textContent)
+    .toContain('Invalid version.');
+
+  expect(localAlert()?.textContent)
+    .toContain('Review the request.');
+
+  expect(localAlert()?.textContent)
+    .not.toContain('Invalid status.');
+
+  expect(
+    element().querySelector(
+      '[data-server-error="assignedToId"]'
+    )
+  ).toBeNull();
+
+  expect(
+    element().querySelector(
+      '[data-server-error="priorityId"]'
+    )
+  ).toBeNull();
+
+  expect(notifications.notification()).toBeNull();
+
+  // Revert the rejected status and make a permitted
+  // classification change instead.
+  selectOption('#edit-status', 'New');
+  selectOption('#edit-priority', 'Medium');
+
+  submit();
+
+  const corrected = http.expectOne({
+    method: 'PATCH',
+    url: ticketUrl
+  });
+
+  expect(corrected.request.body).toStrictEqual({
+    priorityId: 2,
+    rowVersion: ticket.rowVersion
+  });
+
+  corrected.flush({
+    ...freshTicket,
+    title: ticket.title,
+    priorityId: 2,
+    priorityName: 'Medium'
+  });
+
+  harness.detectChanges();
+
+  expect(element().textContent)
+    .toContain('Ticket updated successfully.');
+});
   it('preserves the existing local 409 conflict and reload requirement', async () => {
     await renderReady();
     enterTitle('My draft');

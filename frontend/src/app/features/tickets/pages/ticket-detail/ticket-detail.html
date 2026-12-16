@@ -182,45 +182,30 @@
                 </div>
 
                 @if (view.permissions.workflow) {
-                  <div class="form-row">
-                    <div class="form-field">
-                      <label for="edit-status">Status</label>
-                      <select id="edit-status" formControlName="status"
-                        aria-describedby="edit-status-error"
-                        [attr.aria-invalid]="form.controls.status.touched && form.controls.status.invalid">
-                        @for (status of statuses; track status) {
-                          <option [ngValue]="status">{{ status }}</option>
-                        }
-                      </select>
-                      <div id="edit-status-error">
-                        @if (form.controls.status.getError('serverError'); as message) {
-                          <p class="field-error" data-server-error="status">{{ message }}</p>
-                        }
-                      </div>
-                    </div>
-                    <div class="form-field">
-                      <label for="edit-assignee">Assigned to</label>
-                      <select id="edit-assignee" formControlName="assignedToId"
-                        aria-describedby="edit-assignee-error edit-assignee-hint"
-                        [attr.aria-invalid]="form.controls.assignedToId.touched && form.controls.assignedToId.invalid">
-                        <option [ngValue]="null" [disabled]="view.ticket.assignedToId !== null">Unassigned</option>
-                        @if (view.ticket.assignedToId !== null && !hasOption(view.assignees, view.ticket.assignedToId)) {
-                          <option [ngValue]="view.ticket.assignedToId">{{ view.ticket.assignedToName ?? 'Current assignee' }} (current)</option>
-                        }
-                        @for (assignee of view.assignees; track assignee.id) {
-                          <option [ngValue]="assignee.id">{{ assignee.name }}</option>
-                        }
-                      </select>
-                      <div id="edit-assignee-error">
-                        @if (form.controls.assignedToId.getError('serverError'); as message) {
-                          <p class="field-error" data-server-error="assignedToId">{{ message }}</p>
-                        }
-                      </div>
-                      <div id="edit-assignee-hint">
-                        @if (view.ticket.assignedToId !== null) {
-                          <p class="field-hint">You can reassign this ticket. Unassignment is not supported.</p>
-                        }
-                      </div>
+                  <div class="form-field">
+                    <label for="edit-status">Status</label>
+
+                    <select id="edit-status"
+                      formControlName="status"
+                      aria-describedby="edit-status-error"
+                      [attr.aria-invalid]="form.controls.status.touched
+                        && form.controls.status.invalid">
+
+                      <option [ngValue]="view.ticket.status">
+                        {{ view.ticket.status }}
+                      </option>
+
+                      <option [ngValue]="'InProgress'">
+                        InProgress
+                      </option>
+                    </select>
+
+                    <div id="edit-status-error">
+                      @if (form.controls.status.getError('serverError'); as message) {
+                        <p class="field-error" data-server-error="status">
+                          {{ message }}
+                        </p>
+                      }
                     </div>
                   </div>
                 }
@@ -249,7 +234,11 @@
         }
       } @else {
         <div class="notice read-only-notice" role="status">
-          This ticket is read-only. Customers can edit only tickets in the New state.
+          @if (view.ticket.status === 'Closed') {
+            This ticket is read-only. Closed tickets cannot be modified.
+          } @else {
+            This ticket is read-only. Customers can edit only tickets in the New state.
+          }
         </div>
       }
     }

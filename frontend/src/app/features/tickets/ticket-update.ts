@@ -1,9 +1,14 @@
-import type {
-  TicketDetailDto,
-  TicketStatus,
-  UpdateTicketRequestDto
+import {
+  TICKET_STATUSES,
+  type TicketDetailDto,
+  type TicketStatus,
+  type UpdateTicketRequestDto
 } from './models/ticket.models';
-import type { TicketEditPermissions } from './ticket.permissions';
+
+import {
+  canTransitionViaPatch,
+  type TicketEditPermissions
+} from './ticket.permissions';
 
 export interface TicketEditValues {
   title: string;
@@ -11,14 +16,58 @@ export interface TicketEditValues {
   categoryId: number;
   priorityId: number;
   status: TicketStatus;
-  assignedToId: string | null;
 }
+
+export type TicketUpdateRejectionReason =
+  | 'ticket-not-editable'
+  | 'status-change-not-permitted'
+  | 'invalid-status-transition';
+
+export type TicketUpdateResult =
+  | { kind: 'ready'; payload: UpdateTicketRequestDto }
+  | { kind: 'unchanged' }
+  | { kind: 'rejected'; reason: TicketUpdateRejectionReason };
 
 export function buildTicketUpdate(
   original: TicketDetailDto,
   values: TicketEditValues,
   permissions: TicketEditPermissions
-): UpdateTicketRequestDto | null {
+): TicketUpdateResult {
+  const isEditableStatus =
+    TICKET_STATUSES.includes(original.status) &&
+    original.status !== 'Closed';
+
+  const hasEditPermission =
+    permissions.content ||
+    permissions.classification ||
+    permissions.workflow;
+
+  if (!isEditableStatus || !hasEditPermission) {
+    return {
+      kind: 'rejected',
+      reason: 'ticket-not-editable'
+    };
+  }
+
+  const statusChanged = values.status !== original.status;
+
+  if (statusChanged && !permissions.workflow) {
+    return {
+      kind: 'rejected',
+      reason: 'status-change-not-permitted'
+    };
+  }
+
+  if (
+    statusChanged &&
+    !canTransitionViaPatch(original.status, values.status)
+  ) {
+    return {
+      kind: 'rejected',
+      reason: 'invalid-status-transition'
+    };
+  }
+
   const payload: UpdateTicketRequestDto = {
     rowVersion: original.rowVersion
   };
@@ -46,17 +95,11 @@ export function buildTicketUpdate(
     }
   }
 
-  if (permissions.workflow) {
-    if (values.status !== original.status) {
-      payload.status = values.status;
-    }
-
-    // The API treats null as no change; unassignment is not supported.
-    if (values.assignedToId !== null &&
-        values.assignedToId !== original.assignedToId) {
-      payload.assignedToId = values.assignedToId;
-    }
+  if (statusChanged) {
+    payload.status = values.status;
   }
 
-  return Object.keys(payload).length === 1 ? null : payload;
+  return Object.keys(payload).length === 1
+    ? { kind: 'unchanged' }
+    : { kind: 'ready', payload };
 }

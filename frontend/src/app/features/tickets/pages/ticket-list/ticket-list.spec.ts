@@ -43,7 +43,9 @@ describe('TicketList', () => {
     createdByName: 'Demo Customer',
     assignedToName: null,
     createdAt: '2026-12-01T07:00:00Z',
-    updatedAt: '2026-12-01T07:00:00Z'
+    updatedAt: '2026-12-01T07:00:00Z',
+    closureType: null,
+    handoverCount: 0
   };
 
   beforeEach(() => {

@@ -19,7 +19,6 @@ import {
   catchError,
   combineLatest,
   distinctUntilChanged,
-  forkJoin,
   map,
   Observable,
   of,
@@ -35,17 +34,22 @@ import type { AppRole } from '../../../../core/models/auth.models';
 import { isGlobalHttpError, parseApiError } from '../../../../core/utils/api-error.utils';
 import { resolveFormError } from '../../../../core/utils/form-validation.utils';
 import { TicketService } from '../../services/ticket.service';
-import { TICKET_STATUSES } from '../../models/ticket.models';
-import type {
-  AssigneeLookupItemDto,
-  LookupsResponseDto,
-  TicketDetailDto,
-  TicketStatus,
-  UpdateTicketRequestDto
+import {
+  TICKET_STATUSES,
+  type LookupsResponseDto,
+  type TicketDetailDto,
+  type TicketStatus,
+  type UpdateTicketRequestDto
 } from '../../models/ticket.models';
-import { getTicketEditPermissions } from '../../ticket.permissions';
-import type { TicketEditPermissions } from '../../ticket.permissions';
-import { buildTicketUpdate } from '../../ticket-update';
+import {
+  getTicketEditPermissions,
+  type TicketEditPermissions
+} from '../../ticket.permissions';
+
+import {
+  buildTicketUpdate,
+  type TicketUpdateRejectionReason
+} from '../../ticket-update';
 
 interface ReadyState {
   kind: 'ready';
@@ -53,10 +57,8 @@ interface ReadyState {
   role: AppRole;
   permissions: TicketEditPermissions;
   lookups: LookupsResponseDto | null;
-  assignees: AssigneeLookupItemDto[];
   optionsError: string | null;
 }
-
 type DetailState =
   | { kind: 'loading' }
   | { kind: 'unavailable'; retryable: boolean }
@@ -71,6 +73,20 @@ type SaveState =
   | { kind: 'conflict'; message: string }
   | { kind: 'uncertain'; message: string | null }
   | { kind: 'error'; message: string };
+
+
+const UPDATE_REJECTION_MESSAGES: Readonly<
+  Record<TicketUpdateRejectionReason, string>
+> = {
+  'ticket-not-editable':
+    'This ticket cannot be edited. Refresh the ticket to check its current state.',
+
+  'status-change-not-permitted':
+    'You cannot change the status of this ticket.',
+
+  'invalid-status-transition':
+    'The selected status transition is not permitted.'
+};
 
 @Component({
   selector: 'app-ticket-detail',
@@ -95,7 +111,6 @@ export class TicketDetail {
     const kind = this.saveState().kind;
     return kind === 'saving' || kind === 'conflict' || kind === 'uncertain';
   });
-  protected readonly statuses = TICKET_STATUSES;
 
   protected readonly form = new FormGroup({
     title: new FormControl('', {
@@ -114,8 +129,9 @@ export class TicketDetail {
       nonNullable: true,
       validators: [Validators.required, Validators.min(1)]
     }),
-    status: new FormControl<TicketStatus>('New', { nonNullable: true }),
-    assignedToId: new FormControl<string | null>(null)
+        status: new FormControl<TicketStatus>('New', {
+      nonNullable: true
+    })
   });
 
   constructor() {
@@ -145,6 +161,7 @@ export class TicketDetail {
     }
   }
 
+
   protected submit(): void {
     const view = this.state();
 
@@ -159,20 +176,29 @@ export class TicketDetail {
       return;
     }
 
-    const payload = buildTicketUpdate(
+    const result = buildTicketUpdate(
       view.ticket,
       this.form.getRawValue(),
       view.permissions
     );
 
-    if (payload === null) {
-      this.saveState.set({ kind: 'unchanged' });
-      return;
+    switch (result.kind) {
+      case 'ready':
+        this.saveTicket(view, result.payload);
+        return;
+
+      case 'unchanged':
+        this.saveState.set({ kind: 'unchanged' });
+        return;
+
+      case 'rejected':
+        this.saveState.set({
+          kind: 'error',
+          message: UPDATE_REJECTION_MESSAGES[result.reason]
+        });
+        return;
     }
-
-    this.saveTicket(view, payload);
   }
-
   protected hasOption(
     options: readonly { id: string | number }[],
     id: string | number
@@ -194,20 +220,43 @@ export class TicketDetail {
     this.saveState.set({ kind: 'idle' });
   }
 
-  private loadTicket(rawId: string | null, role: AppRole | null): Observable<DetailState> {
+  private loadTicket(
+    rawId: string | null,
+    role: AppRole | null
+  ): Observable<DetailState> {
     const id = this.parseTicketId(rawId);
 
     if (id === null) {
-      return of<DetailState>({ kind: 'error', message: 'Invalid ticket ID.', retryable: false });
+      return of<DetailState>({
+        kind: 'error',
+        message: 'Invalid ticket ID.',
+        retryable: false
+      });
     }
 
     if (role === null) {
-      return of<DetailState>({ kind: 'unavailable', retryable: false });
+      return of<DetailState>({
+        kind: 'unavailable',
+        retryable: false
+      });
     }
 
     return this.ticketService.getById(id).pipe(
-      switchMap(ticket => this.loadEditOptions(ticket, role)),
-      catchError((error: unknown) => of(this.getLoadError(error)))
+      switchMap(ticket => {
+        if (!this.hasUsableTicketSnapshot(ticket, id)) {
+          return of<DetailState>({
+            kind: 'error',
+            message: 'The server returned an unexpected ticket response. Reload the ticket to try again.',
+            retryable: true
+          });
+        }
+
+        return this.loadEditOptions(ticket, role);
+      }),
+
+      catchError((error: unknown) =>
+        of(this.getLoadError(error))
+      )
     );
   }
 
@@ -220,47 +269,96 @@ export class TicketDetail {
     return Number.isSafeInteger(id) && id <= 2_147_483_647 ? id : null;
   }
 
-  private loadEditOptions(ticket: TicketDetailDto, role: AppRole): Observable<DetailState> {
-    const permissions = getTicketEditPermissions(role, ticket.status);
+
+  private loadEditOptions(
+    ticket: TicketDetailDto,
+    role: AppRole
+  ): Observable<DetailState> {
+    const permissions = getTicketEditPermissions(
+      role,
+      ticket.status
+    );
 
     if (!permissions.classification) {
-      return of<DetailState>({ kind: 'ready', ticket, role, permissions, lookups: null, assignees: [], optionsError: null });
+      return of<DetailState>({
+        kind: 'ready',
+        ticket,
+        role,
+        permissions,
+        lookups: null,
+        optionsError: null
+      });
     }
 
-    const assignees$ = permissions.workflow
-      ? this.ticketService.getAssignees()
-      : of<AssigneeLookupItemDto[]>([]);
-
-    return forkJoin({
-      lookups: this.ticketService.getLookups(),
-      assignees: assignees$
-    }).pipe(
-      map(({ lookups, assignees }): ReadyState => ({
-        kind: 'ready', ticket, role, permissions, lookups, assignees, optionsError: null
+    return this.ticketService.getLookups().pipe(
+      map((lookups): ReadyState => ({
+        kind: 'ready',
+        ticket,
+        role,
+        permissions,
+        lookups,
+        optionsError: null
       })),
-      catchError((error: unknown) => of<DetailState>({
-        kind: 'ready', ticket, role, permissions, lookups: null, assignees: [],
-        optionsError: this.getOptionsError(error)
-      }))
+
+      catchError((error: unknown) =>
+        of<DetailState>({
+          kind: 'ready',
+          ticket,
+          role,
+          permissions,
+          lookups: null,
+          optionsError: this.getOptionsError(error)
+        })
+      )
     );
   }
 
+
   private applyView(view: DetailState): void {
     if (view.kind === 'ready') {
-      this.resetForm(view.ticket);
+      this.resetForm(view);
     }
 
     this.state.set(view);
   }
 
-  private resetForm(ticket: TicketDetailDto): void {
+  private resetForm(view: ReadyState): void {
+    const { ticket, permissions, lookups } = view;
+
+    const canEditClassification =
+      permissions.classification && lookups !== null;
+
+    const canEditContent =
+      canEditClassification && permissions.content;
+
+    const canChangeStatus =
+      canEditClassification && permissions.workflow;
+
     this.form.reset({
-      title: ticket.title,
-      description: ticket.description,
-      categoryId: ticket.categoryId,
-      priorityId: ticket.priorityId,
-      status: ticket.status,
-      assignedToId: ticket.assignedToId
+      title: {
+        value: ticket.title,
+        disabled: !canEditContent
+      },
+
+      description: {
+        value: ticket.description,
+        disabled: !canEditContent
+      },
+
+      categoryId: {
+        value: ticket.categoryId,
+        disabled: !canEditClassification
+      },
+
+      priorityId: {
+        value: ticket.priorityId,
+        disabled: !canEditClassification
+      },
+
+      status: {
+        value: ticket.status,
+        disabled: !canChangeStatus
+      }
     });
   }
 
@@ -276,7 +374,7 @@ export class TicketDetail {
           return;
         }
 
-        if (!this.hasUsableUpdateResponse(ticket, view.ticket.id)) {
+        if (!this.hasUsableTicketSnapshot(ticket, view.ticket.id)) {
           this.saveState.set({
             kind: 'uncertain',
             message: 'The server returned an unexpected update response.'
@@ -379,10 +477,14 @@ export class TicketDetail {
     return status === null || status === 408 || status < 400 || status >= 500;
   }
 
-  private hasUsableUpdateResponse(ticket: TicketDetailDto, expectedId: number): boolean {
+  private hasUsableTicketSnapshot(
+    ticket: TicketDetailDto,
+    expectedId: number
+  ): boolean {
     // SQL Server rowversion is eight bytes, encoded as canonical Base64.
     return ticket?.id === expectedId &&
-      typeof ticket.rowVersion === 'string' &&
-      /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(ticket.rowVersion);
+    TICKET_STATUSES.includes(ticket.status) &&
+    typeof ticket.rowVersion === 'string' &&
+     /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(ticket.rowVersion);
   }
 }

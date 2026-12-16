@@ -1,12 +1,21 @@
 
 import { describe, expect, it } from 'vitest';
+
 import type {
   TicketDetailDto,
+  TicketStatus,
   UpdateTicketRequestDto
 } from './models/ticket.models';
-import { getTicketEditPermissions } from './ticket.permissions';
-import { buildTicketUpdate } from './ticket-update';
-import type { TicketEditValues } from './ticket-update';
+
+import {
+  getTicketEditPermissions,
+  type TicketEditPermissions
+} from './ticket.permissions';
+
+import {
+  buildTicketUpdate,
+  type TicketEditValues
+} from './ticket-update';
 
 const ticket: TicketDetailDto = {
   id: 1,
@@ -24,6 +33,8 @@ const ticket: TicketDetailDto = {
   assignedToName: null,
   createdAt: '2026-12-01T07:00:00Z',
   updatedAt: '2026-12-01T07:00:00Z',
+  closureType: null,
+  handoverCount: 0,
   rowVersion: 'AAAAAAAAB9M='
 };
 
@@ -32,118 +43,103 @@ const unchanged: TicketEditValues = {
   description: ticket.description,
   categoryId: ticket.categoryId,
   priorityId: ticket.priorityId,
-  status: ticket.status,
-  assignedToId: ticket.assignedToId
+  status: ticket.status
 };
 
-const changes: TicketEditValues = {
+const metadataChanges: TicketEditValues = {
+  ...unchanged,
   title: '  Updated title  ',
   description: '  Updated description  ',
   categoryId: 1,
-  priorityId: 2,
-  status: 'Open',
-  assignedToId: 'agent-id'
+  priorityId: 2
 };
 
+const changesWithWorkflow: TicketEditValues = {
+  ...metadataChanges,
+  status: 'InProgress'
+};
+
+const invalidStatuses: (string | null | undefined)[] = [
+  'Open',
+  'Pending',
+  'Unknown',
+  '',
+  null,
+  undefined
+];
+
 describe('buildTicketUpdate', () => {
-  it('returns null for an unchanged form', () => {
-    expect(
-      buildTicketUpdate(
-        ticket,
-        unchanged,
-        getTicketEditPermissions('Admin', 'New')
-      )
-    ).toBeNull();
-  });
+  const adminPermissions =
+    getTicketEditPermissions('Admin', 'New');
 
-  it('includes only permitted changed content and classification for a customer', () => {
-    expect(
-      buildTicketUpdate(
-        ticket,
-        changes,
-        getTicketEditPermissions('Customer', 'New')
-      )
-    ).toEqual({
-      rowVersion: ticket.rowVersion,
-      title: 'Updated title',
-      description: 'Updated description',
-      categoryId: 1,
-      priorityId: 2
+  describe('permitted updates', () => {
+    it('includes permitted customer metadata changes', () => {
+      const permissions =
+        getTicketEditPermissions('Customer', 'New');
+
+      expect(
+        buildTicketUpdate(ticket, metadataChanges, permissions)
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: ticket.rowVersion,
+          title: 'Updated title',
+          description: 'Updated description',
+          categoryId: 1,
+          priorityId: 2
+        }
+      });
     });
-  });
 
-  it.each(['Agent', 'Manager'] as const)(
-    'omits content fields for %s',
-    role => {
+    it.each(['Agent', 'Manager'] as const)(
+      'omits restricted content fields for %s',
+      role => {
+        const permissions =
+          getTicketEditPermissions(role, 'New');
+
+        expect(
+          buildTicketUpdate(
+            ticket,
+            changesWithWorkflow,
+            permissions
+          )
+        ).toStrictEqual({
+          kind: 'ready',
+          payload: {
+            rowVersion: ticket.rowVersion,
+            categoryId: 1,
+            priorityId: 2,
+            status: 'InProgress'
+          }
+        });
+      }
+    );
+
+    it('includes all five supported update fields for Admin', () => {
       expect(
         buildTicketUpdate(
           ticket,
-          changes,
-          getTicketEditPermissions(role, 'New')
+          changesWithWorkflow,
+          adminPermissions
         )
-      ).toEqual({
-        rowVersion: ticket.rowVersion,
-        categoryId: 1,
-        priorityId: 2,
-        status: 'Open',
-        assignedToId: 'agent-id'
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: ticket.rowVersion,
+          title: 'Updated title',
+          description: 'Updated description',
+          categoryId: 1,
+          priorityId: 2,
+          status: 'InProgress'
+        }
       });
-    }
-  );
-
-  it('allows all six editable fields for admin, without server-owned fields', () => {
-    expect(
-      buildTicketUpdate(
-        ticket,
-        changes,
-        getTicketEditPermissions('Admin', 'New')
-      )
-    ).toEqual({
-      rowVersion: ticket.rowVersion,
-      title: 'Updated title',
-      description: 'Updated description',
-      categoryId: 1,
-      priorityId: 2,
-      status: 'Open',
-      assignedToId: 'agent-id'
     });
-  });
 
-  it('never builds an update for a read-only customer', () => {
-    expect(
-      buildTicketUpdate(
-        { ...ticket, status: 'Open' },
-        changes,
-        getTicketEditPermissions('Customer', 'Open')
-      )
-    ).toBeNull();
-  });
-
-  it('does not send an unassignment or trimmed no-op text', () => {
-    const assigned = {
-      ...ticket,
-      assignedToId: 'agent-id'
-    };
-
-    expect(
-      buildTicketUpdate(
-        assigned,
-        { ...unchanged, title: '  VPN issue  ' },
-        getTicketEditPermissions('Admin', 'New')
-      )
-    ).toBeNull();
-  });
-});
-
-
-describe('buildTicketUpdate regression boundaries', () => {
-  const adminPermissions = getTicketEditPermissions('Admin', 'New');
-
-  const singleFieldChanges: {
-    name: string;
-    values: Partial<TicketEditValues>;
-    expected: Omit<UpdateTicketRequestDto, 'rowVersion'>;
-  }[] = [
+    const singleFieldChanges: {
+      name: string;
+      values: Partial<TicketEditValues>;
+      expected: Omit<UpdateTicketRequestDto, 'rowVersion'>;
+    }[] = [
       {
         name: 'title',
         values: { title: '  Updated title  ' },
@@ -166,183 +162,507 @@ describe('buildTicketUpdate regression boundaries', () => {
       },
       {
         name: 'status',
-        values: { status: 'Open' },
-        expected: { status: 'Open' }
-      },
-      {
-        name: 'assignedToId',
-        values: { assignedToId: 'agent-id' },
-        expected: { assignedToId: 'agent-id' }
+        values: { status: 'InProgress' },
+        expected: { status: 'InProgress' }
       }
     ];
 
-  it.each(singleFieldChanges)(
-    'includes only changed $name and rowVersion',
-    ({ values, expected }) => {
-      // Arrange
-      const formValues = {
-        ...unchanged,
-        ...values
+    it.each(singleFieldChanges)(
+      'includes only changed $name and RowVersion',
+      ({ values, expected }) => {
+        expect(
+          buildTicketUpdate(
+            ticket,
+            { ...unchanged, ...values },
+            adminPermissions
+          )
+        ).toStrictEqual({
+          kind: 'ready',
+          payload: {
+            rowVersion: ticket.rowVersion,
+            ...expected
+          }
+        });
+      }
+    );
+
+    it.each(['Agent', 'Manager', 'Admin'] as const)(
+      'allows %s to start work on a reopened ticket',
+      role => {
+        const original: TicketDetailDto = {
+          ...ticket,
+          status: 'Reopened'
+        };
+
+        const permissions =
+          getTicketEditPermissions(role, 'Reopened');
+
+        expect(
+          buildTicketUpdate(
+            original,
+            { ...unchanged, status: 'InProgress' },
+            permissions
+          )
+        ).toStrictEqual({
+          kind: 'ready',
+          payload: {
+            rowVersion: original.rowVersion,
+            status: 'InProgress'
+          }
+        });
+      }
+    );
+
+    it('allows classification changes after work has started', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        status: 'InProgress'
       };
 
-      // Act
-      const result = buildTicketUpdate(
-        ticket,
-        formValues,
-        adminPermissions
-      );
+      const permissions =
+        getTicketEditPermissions('Agent', 'InProgress');
 
-      // Assert
-      expect(result).toStrictEqual({
-        rowVersion: ticket.rowVersion,
-        ...expected
+      const values: TicketEditValues = {
+        ...unchanged,
+        status: 'InProgress',
+        priorityId: 2
+      };
+
+      expect(
+        buildTicketUpdate(original, values, permissions)
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: original.rowVersion,
+          priorityId: 2
+        }
       });
-    }
-  );
-
-  it('returns null when a customer changes only workflow fields', () => {
-    // Arrange
-    const formValues: TicketEditValues = {
-      ...unchanged,
-      status: 'Open',
-      assignedToId: 'agent-id'
-    };
-
-    const permissions = getTicketEditPermissions('Customer', 'New');
-
-    // Act
-    const result = buildTicketUpdate(ticket, formValues, permissions);
-
-    // Assert
-    expect(result).toBeNull();
-  });
-
-  it('returns null when an agent changes only content fields', () => {
-    // Arrange
-    const formValues: TicketEditValues = {
-      ...unchanged,
-      title: 'Unauthorized title',
-      description: 'Unauthorized description'
-    };
-
-    const permissions = getTicketEditPermissions('Agent', 'New');
-
-    // Act
-    const result = buildTicketUpdate(ticket, formValues, permissions);
-
-    // Assert
-    expect(result).toBeNull();
-  });
-
-  it('returns null when text differs only by surrounding whitespace', () => {
-    // Arrange
-    const formValues: TicketEditValues = {
-      ...unchanged,
-      title: `  ${ticket.title}  `,
-      description: `  ${ticket.description}  `
-    };
-
-    // Act
-    const result = buildTicketUpdate(
-      ticket,
-      formValues,
-      adminPermissions
-    );
-
-    // Assert
-    expect(result).toBeNull();
-  });
-
-  it('omits null assignee while preserving a permitted title update', () => {
-    // Arrange
-    const assignedTicket: TicketDetailDto = {
-      ...ticket,
-      assignedToId: 'agent-id'
-    };
-
-    const formValues: TicketEditValues = {
-      ...unchanged,
-      title: 'Updated title',
-      assignedToId: null
-    };
-
-    // Act
-    const result = buildTicketUpdate(
-      assignedTicket,
-      formValues,
-      adminPermissions
-    );
-
-    // Assert
-    expect(result).toStrictEqual({
-      rowVersion: assignedTicket.rowVersion,
-      title: 'Updated title'
     });
   });
 
-  it('omits an unchanged assignee while preserving a status update', () => {
-    // Arrange
-    const assignedTicket: TicketDetailDto = {
-      ...ticket,
-      assignedToId: 'agent-id'
-    };
+  describe('unchanged submissions', () => {
+    const editableStatuses: TicketStatus[] = [
+      'New',
+      'InProgress',
+      'Resolved',
+      'Reopened'
+    ];
 
-    const formValues: TicketEditValues = {
-      ...unchanged,
-      assignedToId: 'agent-id',
-      status: 'Open'
-    };
+    it.each(editableStatuses)(
+      'returns unchanged when no fields differ in %s',
+      status => {
+        const original: TicketDetailDto = {
+          ...ticket,
+          status
+        };
 
-    // Act
-    const result = buildTicketUpdate(
-      assignedTicket,
-      formValues,
-      adminPermissions
+        const permissions =
+          getTicketEditPermissions('Admin', status);
+
+        expect(
+          buildTicketUpdate(
+            original,
+            { ...unchanged, status },
+            permissions
+          )
+        ).toStrictEqual({
+          kind: 'unchanged'
+        });
+      }
     );
 
-    // Assert
-    expect(result).toStrictEqual({
-      rowVersion: assignedTicket.rowVersion,
-      status: 'Open'
+    it('ignores surrounding whitespace in unchanged content', () => {
+      const values: TicketEditValues = {
+        ...unchanged,
+        title: `  ${ticket.title}  `,
+        description: `  ${ticket.description}  `
+      };
+
+      expect(
+        buildTicketUpdate(ticket, values, adminPermissions)
+      ).toStrictEqual({
+        kind: 'unchanged'
+      });
     });
+
+    it.each(['Agent', 'Manager'] as const)(
+      'ignores restricted content-only changes for %s',
+      role => {
+        const permissions =
+          getTicketEditPermissions(role, 'New');
+
+        const values: TicketEditValues = {
+          ...unchanged,
+          title: 'Unauthorized title',
+          description: 'Unauthorized description'
+        };
+
+        expect(
+          buildTicketUpdate(ticket, values, permissions)
+        ).toStrictEqual({
+          kind: 'unchanged'
+        });
+      }
+    );
   });
 
-  it('supports reassignment using the rowVersion of the loaded ticket', () => {
-    // Arrange
-    const loadedTicket: TicketDetailDto = {
-      ...ticket,
-      assignedToId: 'agent-id',
-      rowVersion: 'AAAAAAAAB9Q='
-    };
+  describe('rejected submissions', () => {
+    it('rejects updates from a read-only customer', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        status: 'InProgress'
+      };
 
-    const formValues: TicketEditValues = {
-      ...unchanged,
-      assignedToId: 'manager-id'
-    };
+      const permissions =
+        getTicketEditPermissions('Customer', 'InProgress');
 
-    // Act
-    const result = buildTicketUpdate(
-      loadedTicket,
-      formValues,
-      adminPermissions
+      const values: TicketEditValues = {
+        ...metadataChanges,
+        status: 'InProgress'
+      };
+
+      expect(
+        buildTicketUpdate(original, values, permissions)
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'ticket-not-editable'
+      });
+    });
+
+    it('rejects updates from an unauthenticated caller', () => {
+      const permissions =
+        getTicketEditPermissions(null, 'New');
+
+      expect(
+        buildTicketUpdate(
+          ticket,
+          changesWithWorkflow,
+          permissions
+        )
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'ticket-not-editable'
+      });
+    });
+
+    it('rejects updates when no edit permission is granted', () => {
+      const permissions: TicketEditPermissions = {
+        content: false,
+        classification: false,
+        workflow: false
+      };
+
+      expect(
+        buildTicketUpdate(ticket, metadataChanges, permissions)
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'ticket-not-editable'
+      });
+    });
+
+    it('rejects customer status changes', () => {
+      const permissions =
+        getTicketEditPermissions('Customer', 'New');
+
+      const values: TicketEditValues = {
+        ...unchanged,
+        status: 'InProgress'
+      };
+
+      expect(
+        buildTicketUpdate(ticket, values, permissions)
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'status-change-not-permitted'
+      });
+    });
+
+    it('rejects the entire submission when a customer also changes status', () => {
+      const permissions =
+        getTicketEditPermissions('Customer', 'New');
+
+      expect(
+        buildTicketUpdate(
+          ticket,
+          changesWithWorkflow,
+          permissions
+        )
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'status-change-not-permitted'
+      });
+    });
+
+    it('rejects staff status changes when workflow permission is absent', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        status: 'InProgress'
+      };
+
+      const permissions =
+        getTicketEditPermissions('Agent', 'InProgress');
+
+      const values: TicketEditValues = {
+        ...unchanged,
+        priorityId: 2,
+        status: 'Resolved'
+      };
+
+      expect(
+        buildTicketUpdate(original, values, permissions)
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'status-change-not-permitted'
+      });
+    });
+
+    const invalidTransitions: [
+      currentStatus: TicketStatus,
+      targetStatus: TicketStatus
+    ][] = [
+      ['New', 'Resolved'],
+      ['New', 'Closed'],
+      ['New', 'Reopened'],
+      ['Reopened', 'New'],
+      ['Reopened', 'Resolved'],
+      ['Reopened', 'Closed']
+    ];
+
+    it.each(invalidTransitions)(
+      'rejects invalid transition from %s to %s',
+      (currentStatus, targetStatus) => {
+        const original: TicketDetailDto = {
+          ...ticket,
+          status: currentStatus
+        };
+
+        const permissions =
+          getTicketEditPermissions('Admin', currentStatus);
+
+        const values: TicketEditValues = {
+          ...metadataChanges,
+          status: targetStatus
+        };
+
+        expect(
+          buildTicketUpdate(original, values, permissions)
+        ).toStrictEqual({
+          kind: 'rejected',
+          reason: 'invalid-status-transition'
+        });
+      }
     );
 
-    // Assert
-    expect(result).toStrictEqual({
-      rowVersion: loadedTicket.rowVersion,
-      assignedToId: 'manager-id'
+    // Exercise the builder's own defensive checks independently
+    // of the permission calculator.
+    const allPermissions: TicketEditPermissions = {
+      content: true,
+      classification: true,
+      workflow: true
+    };
+
+    it('rejects closed tickets even with all edit permissions', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        status: 'Closed'
+      };
+
+      expect(
+        buildTicketUpdate(
+          original,
+          { ...metadataChanges, status: 'Closed' },
+          allPermissions
+        )
+      ).toStrictEqual({
+        kind: 'rejected',
+        reason: 'ticket-not-editable'
+      });
     });
+
+    it.each(invalidStatuses)(
+      'rejects an invalid original runtime status: %s',
+      invalidStatus => {
+        const original: TicketDetailDto = {
+          ...ticket,
+          // @ts-expect-error: Deliberately testing invalid runtime status.
+          status: invalidStatus
+        };
+
+        expect(
+          buildTicketUpdate(
+            original,
+            metadataChanges,
+            allPermissions
+          )
+        ).toStrictEqual({
+          kind: 'rejected',
+          reason: 'ticket-not-editable'
+        });
+      }
+    );
+
+    it.each(invalidStatuses)(
+      'rejects an invalid requested runtime status: %s',
+      invalidStatus => {
+        const values: TicketEditValues = {
+          ...metadataChanges,
+          // @ts-expect-error: Deliberately testing invalid runtime status.
+          status: invalidStatus
+        };
+
+        expect(
+          buildTicketUpdate(ticket, values, adminPermissions)
+        ).toStrictEqual({
+          kind: 'rejected',
+          reason: 'invalid-status-transition'
+        });
+      }
+    );
   });
 
-  it('returns null for an unauthenticated caller regardless of form changes', () => {
-    // Arrange
-    const permissions = getTicketEditPermissions(null, 'New');
+  describe('payload integrity', () => {
+    it.each([
+      {
+        currentOwner: null,
+        attemptedOwner: 'agent-id'
+      },
+      {
+        currentOwner: 'agent-id',
+        attemptedOwner: 'manager-id'
+      },
+      {
+        currentOwner: 'agent-id',
+        attemptedOwner: null
+      }
+    ])(
+      'never builds an ownership-only PATCH: $currentOwner to $attemptedOwner',
+      ({ currentOwner, attemptedOwner }) => {
+        const original: TicketDetailDto = {
+          ...ticket,
+          assignedToId: currentOwner
+        };
 
-    // Act
-    const result = buildTicketUpdate(ticket, changes, permissions);
+        const values = {
+          ...unchanged,
+          assignedToId: attemptedOwner
+        };
 
-    // Assert
-    expect(result).toBeNull();
+        expect(
+          buildTicketUpdate(original, values, adminPermissions)
+        ).toStrictEqual({
+          kind: 'unchanged'
+        });
+      }
+    );
+
+    it('ignores unassignment and trimmed no-op content', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        assignedToId: 'agent-id'
+      };
+
+      const values = {
+        ...unchanged,
+        title: `  ${ticket.title}  `,
+        assignedToId: null
+      };
+
+      expect(
+        buildTicketUpdate(original, values, adminPermissions)
+      ).toStrictEqual({
+        kind: 'unchanged'
+      });
+    });
+
+    it('excludes unassignment while preserving a permitted title update', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        assignedToId: 'agent-id'
+      };
+
+      const values = {
+        ...unchanged,
+        title: 'Updated title',
+        assignedToId: null
+      };
+
+      expect(
+        buildTicketUpdate(original, values, adminPermissions)
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: original.rowVersion,
+          title: 'Updated title'
+        }
+      });
+    });
+
+    it('excludes unchanged ownership while preserving a valid status update', () => {
+      const original: TicketDetailDto = {
+        ...ticket,
+        assignedToId: 'agent-id'
+      };
+
+      const values = {
+        ...unchanged,
+        status: 'InProgress' as const,
+        assignedToId: 'agent-id'
+      };
+
+      expect(
+        buildTicketUpdate(original, values, adminPermissions)
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: original.rowVersion,
+          status: 'InProgress'
+        }
+      });
+    });
+
+    it('excludes unexpected ownership and server-controlled properties', () => {
+      const values = {
+        ...unchanged,
+        title: 'Updated title',
+        assignedToId: 'agent-id',
+        createdById: 'another-customer',
+        ticketNumber: 'FORGED-0001',
+        rowVersion: 'untrusted-version',
+        closureType: 'CustomerVerified',
+        handoverCount: 99
+      };
+
+      expect(
+        buildTicketUpdate(ticket, values, adminPermissions)
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: ticket.rowVersion,
+          title: 'Updated title'
+        }
+      });
+    });
+
+    it('uses the RowVersion of the supplied ticket snapshot', () => {
+      const loadedTicket: TicketDetailDto = {
+        ...ticket,
+        assignedToId: 'agent-id',
+        rowVersion: 'AAAAAAAAB9Q='
+      };
+
+      expect(
+        buildTicketUpdate(
+          loadedTicket,
+          { ...unchanged, priorityId: 2 },
+          adminPermissions
+        )
+      ).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: loadedTicket.rowVersion,
+          priorityId: 2
+        }
+      });
+    });
   });
 });
-

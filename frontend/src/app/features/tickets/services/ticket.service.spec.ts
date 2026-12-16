@@ -50,6 +50,8 @@ describe('TicketService', () => {
     assignedToName: null,
     createdAt: '2026-12-01T07:00:00Z',
     updatedAt: '2026-12-01T07:00:00Z',
+    closureType: null,
+    handoverCount: 0,
     rowVersion: 'AAAAAAAAB9M='
   };
 
@@ -127,32 +129,35 @@ describe('TicketService', () => {
     expect(await result).toEqual(ticket);
   });
 
-  it('should update only supplied fields with RowVersion', async () => {
+  it('sends the supplied status change with the original RowVersion and returns the updated snapshot', async () => {
     const payload: UpdateTicketRequestDto = {
-      status: 'Open',
+      status: 'InProgress',
       rowVersion: ticket.rowVersion
     };
 
     const updatedTicket: TicketDetailDto = {
       ...ticket,
-      status: 'Open',
+      status: 'InProgress',
       rowVersion: 'AAAAAAAAB9Q='
     };
 
     const result = firstValueFrom(
-      service.update(1, payload)
+      service.update(ticket.id, payload)
     );
 
     const request = httpTesting.expectOne({
       method: 'PATCH',
-      url: `${ticketsUrl}/1`
+      url: `${ticketsUrl}/${ticket.id}`
     });
 
-    expect(request.request.body).toEqual(payload);
+    expect(request.request.body).toStrictEqual({
+      status: 'InProgress',
+      rowVersion: ticket.rowVersion
+    });
 
     request.flush(updatedTicket);
 
-    expect(await result).toEqual(updatedTicket);
+    expect(await result).toStrictEqual(updatedTicket);
   });
 
   it('should retrieve category and priority lookups', async () => {
