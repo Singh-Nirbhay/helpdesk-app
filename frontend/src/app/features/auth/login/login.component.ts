@@ -20,7 +20,7 @@ import {
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { finalize, switchMap } from 'rxjs';
-
+import { RevealNoticeDirective } from '../../../shared/directives/reveal-notice.directive';
 import { AuthService } from '../../../core/services/auth.service';
 
 import type {
@@ -39,7 +39,11 @@ import {
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [
+  ReactiveFormsModule,
+  RouterLink,
+  RevealNoticeDirective
+],
   templateUrl: './login.component.html',
   styleUrl: '../auth-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush

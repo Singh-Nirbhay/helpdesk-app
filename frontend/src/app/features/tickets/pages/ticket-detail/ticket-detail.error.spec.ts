@@ -1,6 +1,5 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -14,6 +13,7 @@ import { errorInterceptor } from '../../../../core/interceptors/error.intercepto
 import type { AppRole } from '../../../../core/models/auth.models';
 import type { TicketDetailDto, LookupsResponseDto } from '../../models/ticket.models';
 import { TicketDetail } from './ticket-detail';
+import { createTicketDetailAuthStub } from './ticket-detail.auth.stub';
 
 const apiUrl = environment.apiUrl.replace(/\/+$/, '');
 const ticketUrl = `${apiUrl}/tickets/1`;
@@ -43,21 +43,17 @@ describe('TicketDetail error ownership', () => {
   let harness: RouterTestingHarness;
   let http: HttpTestingController;
   let notifications: NotificationService;
-  const role = signal<AppRole | null>('Customer');
-  const logout = vi.fn().mockResolvedValue(true);
+  let auth: ReturnType<typeof createTicketDetailAuthStub>;
+  const logout = vi.fn<() => Promise<boolean>>();
 
   beforeEach(() => {
-    role.set('Customer');
-    logout.mockClear();
+    auth = createTicketDetailAuthStub();
+    logout.mockReset();
+    logout.mockImplementation(auth.logout);
     TestBed.configureTestingModule({
       providers: [
         provideRouter([{ path: 'tickets/:id', component: TicketDetail }]),
-        { provide: AuthService, useValue: {
-          userRole: role,
-          session: signal({ accessToken: 'test-token' }),
-          getToken: () => 'test-token',
-          logout
-        } },
+        { provide: AuthService, useValue: { ...auth, logout } },
         provideHttpClient(withInterceptors([authInterceptor, errorInterceptor])),
         provideHttpClientTesting()
       ]
@@ -69,7 +65,7 @@ describe('TicketDetail error ownership', () => {
   afterEach(() => http.verify());
 
   async function render(userRole: AppRole = 'Customer'): Promise<void> {
-    role.set(userRole);
+    auth.signIn(userRole);
     harness = await RouterTestingHarness.create('/tickets/1');
     harness.detectChanges();
   }
@@ -182,7 +178,11 @@ describe('TicketDetail error ownership', () => {
     await render();
     http.expectOne(ticketUrl).flush(null, { status: 401, statusText: 'Unauthorized' });
     harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+
     expect(logout).toHaveBeenCalledOnce();
+    expect(auth.sessionContext()).toBeNull();
     expect(localAlert()).toBeNull();
     expect(notifications.notification()).toBeNull();
     expect(element().querySelector('form')).toBeNull();
@@ -483,17 +483,26 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
 
   it.each([401, 403, 404])('preserves ownership of PATCH status %i', async status => {
     await renderReady();
+    const activeContext = auth.sessionContext();
     enterTitle('My draft');
     submit();
     failSave(status);
     expect(notifications.notification()).toBeNull();
     if (status === 401) {
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+
       expect(logout).toHaveBeenCalledOnce();
+      expect(auth.sessionContext()).toBeNull();
       expect(localAlert()).toBeNull();
-    } else {
-      expect(logout).not.toHaveBeenCalled();
-      expect(localAlert()?.textContent).toContain(status === 403 ? 'You do not have permission to update this ticket.' : 'This ticket is no longer available.');
+      expect(element().querySelector('form')).toBeNull();
+      expect(element().textContent).not.toContain(ticket.ticketNumber);
+      return;
     }
+
+    expect(logout).not.toHaveBeenCalled();
+    expect(auth.sessionContext()).toBe(activeContext);
+    expect(localAlert()?.textContent).toContain(status === 403 ? 'You do not have permission to update this ticket.' : 'This ticket is no longer available.');
     expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(false);
     expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
   });

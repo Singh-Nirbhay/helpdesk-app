@@ -29,3 +29,12 @@ export interface CurrentUser {
   readonly email: string;
   readonly role: AppRole;
 }
+
+/**
+ * Identifies one accepted authentication session.
+ * Compare contexts by reference to detect session replacement.
+ */
+export interface AuthenticatedSessionContext {
+  readonly userId: string;
+  readonly role: AppRole;
+}

@@ -45,10 +45,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       ) {
         const currentSession = authService.session();
 
-        // An older request must not clear a newer session.
-        const hasNewSession =
-          currentSession !== null &&
-          currentSession !== requestSession;
+        // A session replacement or logout makes an earlier request obsolete.
+        const isRequestSessionCurrent =
+          currentSession === requestSession;
 
         const alreadyOnLogin =
           currentSession === null &&
@@ -57,7 +56,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             queryParams: 'ignored'
           })();
 
-        if (!hasNewSession && !alreadyOnLogin) {
+        if (isRequestSessionCurrent && !alreadyOnLogin) {
           void authService.logout().catch(() => {
             console.error(
               'Unable to navigate to login after session cleanup.'

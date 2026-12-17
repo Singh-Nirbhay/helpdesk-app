@@ -44,7 +44,8 @@
 
   @case ('unavailable') {
   <div class="ticket-list-recovery"
-       role="status">
+       role="status"
+       [appRevealNotice]="view">
 
     <p>Ticket data is not currently loaded.</p>
 
@@ -58,7 +59,7 @@
   }
 
   @case ('error') {
-  <div class="state-panel error-panel ticket-list-local-error" role="alert">
+  <div class="state-panel error-panel ticket-list-local-error" role="alert"  [appRevealNotice]="view">
     <h2>Unable to load tickets</h2>
     <p>{{ view.message }}</p>
 

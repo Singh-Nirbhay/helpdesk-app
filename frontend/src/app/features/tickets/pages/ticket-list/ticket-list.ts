@@ -9,7 +9,7 @@ import {
   isGlobalHttpError,
   parseApiError
 } from '../../../../core/utils/api-error.utils';
-
+import { RevealNoticeDirective } from '../../../../shared/directives/reveal-notice.directive';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -43,7 +43,11 @@ type TicketListState =
 @Component({
   selector: 'app-ticket-list',
   standalone: true,
-  imports: [RouterLink, DatePipe],
+  imports: [
+  RouterLink,
+  DatePipe,
+  RevealNoticeDirective
+],
   templateUrl: './ticket-list.html',
   styleUrl: './ticket-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush

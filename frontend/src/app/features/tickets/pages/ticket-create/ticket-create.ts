@@ -16,7 +16,7 @@ import {
 
 import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-
+import { RevealNoticeDirective } from '../../../../shared/directives/reveal-notice.directive';
 import { TicketService } from '../../services/ticket.service';
 
 import type {
@@ -50,7 +50,11 @@ type SubmissionState =
 @Component({
   selector: 'app-ticket-create',
   standalone: true,
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [
+   ReactiveFormsModule,
+   RouterLink,
+   RevealNoticeDirective
+  ],
   templateUrl: './ticket-create.html',
   styleUrl: './ticket-create.scss',
   changeDetection: ChangeDetectionStrategy.OnPush

@@ -19,6 +19,7 @@ import {
   catchError,
   combineLatest,
   distinctUntilChanged,
+  first,
   map,
   Observable,
   of,
@@ -28,9 +29,9 @@ import {
   takeUntil,
   tap
 } from 'rxjs';
-
+import { RevealNoticeDirective } from '../../../../shared/directives/reveal-notice.directive';
 import { AuthService } from '../../../../core/services/auth.service';
-import type { AppRole } from '../../../../core/models/auth.models';
+import type { AuthenticatedSessionContext } from '../../../../core/models/auth.models';
 import { isGlobalHttpError, parseApiError } from '../../../../core/utils/api-error.utils';
 import { resolveFormError } from '../../../../core/utils/form-validation.utils';
 import { TicketService } from '../../services/ticket.service';
@@ -42,7 +43,8 @@ import {
   type UpdateTicketRequestDto
 } from '../../models/ticket.models';
 import {
-  getTicketEditPermissions,
+  canViewTicket,
+  getTicketEditPermissionsForSession,
   type TicketEditPermissions
 } from '../../ticket.permissions';
 
@@ -54,7 +56,6 @@ import {
 interface ReadyState {
   kind: 'ready';
   ticket: TicketDetailDto;
-  role: AppRole;
   permissions: TicketEditPermissions;
   lookups: LookupsResponseDto | null;
   optionsError: string | null;
@@ -64,6 +65,22 @@ type DetailState =
   | { kind: 'unavailable'; retryable: boolean }
   | { kind: 'error'; message: string; retryable: boolean }
   | ReadyState;
+
+interface ScopedDetailState {
+  readonly session: AuthenticatedSessionContext | null;
+  readonly view: DetailState;
+}
+
+const SESSION_UNAVAILABLE: DetailState = {
+  kind: 'unavailable',
+  retryable: false
+};
+
+const TICKET_NOT_AVAILABLE: DetailState = {
+  kind: 'error',
+  message: 'Ticket not found or unavailable.',
+  retryable: false
+};
 
 type SaveState =
   | { kind: 'idle' }
@@ -91,7 +108,12 @@ const UPDATE_REJECTION_MESSAGES: Readonly<
 @Component({
   selector: 'app-ticket-detail',
   standalone: true,
-  imports: [RouterLink, DatePipe, ReactiveFormsModule],
+  imports: [
+   RouterLink,
+   DatePipe,
+   ReactiveFormsModule,
+   RevealNoticeDirective
+ ],
   templateUrl: './ticket-detail.html',
   styleUrl: './ticket-detail.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -105,7 +127,21 @@ export class TicketDetail {
   private readonly reloadRequests = new Subject<void>();
   private readonly cancelSave = new Subject<void>();
 
-  protected readonly state = signal<DetailState>({ kind: 'loading' });
+  private readonly loadedState = signal<ScopedDetailState>({
+    session: null,
+    view: { kind: 'loading' }
+  });
+
+  protected readonly state = computed<DetailState>(() => {
+    const { session, view } = this.loadedState();
+
+    // Invalidate the displayed view even before the session observable emits.
+    const isCurrentContext = session === null
+      ? this.authService.sessionContext() === null
+      : this.authService.isCurrentSession(session);
+
+    return isCurrentContext ? view : SESSION_UNAVAILABLE;
+  });
   protected readonly saveState = signal<SaveState>({ kind: 'idle' });
   protected readonly isSaveLocked = computed(() => {
     const kind = this.saveState().kind;
@@ -140,19 +176,20 @@ export class TicketDetail {
       distinctUntilChanged()
     );
 
-    const role$ = toObservable(this.authService.userRole).pipe(
-      startWith(this.authService.userRole()),
+    const session$ = toObservable(this.authService.sessionContext).pipe(
+      startWith(this.authService.sessionContext()),
       distinctUntilChanged()
     );
 
-    combineLatest([ticketId$, role$]).pipe(
-      switchMap(([id, role]) => this.reloadRequests.pipe(
+    combineLatest([ticketId$, session$]).pipe(
+      switchMap(([id, session]) => this.reloadRequests.pipe(
         startWith(void 0),
-        tap(() => this.beginLoad()),
-        switchMap(() => this.loadTicket(id, role))
+        tap(() => this.beginLoad(session)),
+        switchMap(() => this.loadTicket(id, session)),
+        map(view => ({ session, view }))
       )),
       takeUntilDestroyed(this.destroyRef)
-    ).subscribe(view => this.applyView(view));
+    ).subscribe(loaded => this.applyView(loaded));
   }
 
   protected reload(): void {
@@ -163,9 +200,9 @@ export class TicketDetail {
 
 
   protected submit(): void {
-    const view = this.state();
+    const { view, session } = this.loadedState();
 
-    if (view.kind !== 'ready' || !this.canSubmit(view)) {
+    if (view.kind !== 'ready' || session === null || !this.canSubmit(view, session)) {
       return;
     }
 
@@ -184,7 +221,7 @@ export class TicketDetail {
 
     switch (result.kind) {
       case 'ready':
-        this.saveTicket(view, result.payload);
+        this.saveTicket(view, session, result.payload);
         return;
 
       case 'unchanged':
@@ -206,23 +243,34 @@ export class TicketDetail {
     return options.some(option => option.id === id);
   }
 
-  private canSubmit(view: ReadyState): boolean {
+  private canSubmit(view: ReadyState, session: AuthenticatedSessionContext): boolean {
     return view.permissions.classification &&
       view.lookups !== null &&
-      this.authService.userRole() === view.role &&
+      this.isCurrentView(view, session) &&
       !this.isSaveLocked();
   }
 
-  private beginLoad(): void {
+  private beginLoad(session: AuthenticatedSessionContext | null): void {
     // A reused component must not apply a previous ticket's save response.
     this.cancelSave.next();
-    this.state.set({ kind: 'loading' });
+    this.loadedState.set({ session, view: { kind: 'loading' } });
     this.saveState.set({ kind: 'idle' });
+    this.clearForm();
+  }
+
+  private clearForm(): void {
+    this.form.reset({
+      title: { value: '', disabled: true },
+      description: { value: '', disabled: true },
+      categoryId: { value: 0, disabled: true },
+      priorityId: { value: 0, disabled: true },
+      status: { value: 'New', disabled: true }
+    });
   }
 
   private loadTicket(
     rawId: string | null,
-    role: AppRole | null
+    session: AuthenticatedSessionContext | null
   ): Observable<DetailState> {
     const id = this.parseTicketId(rawId);
 
@@ -234,15 +282,17 @@ export class TicketDetail {
       });
     }
 
-    if (role === null) {
-      return of<DetailState>({
-        kind: 'unavailable',
-        retryable: false
-      });
+    if (!session || !this.authService.isCurrentSession(session)) {
+      return of(SESSION_UNAVAILABLE);
     }
 
     return this.ticketService.getById(id).pipe(
       switchMap(ticket => {
+        // The session signal may change before toObservable emits.
+        if (!this.authService.isCurrentSession(session)) {
+          return of(SESSION_UNAVAILABLE);
+        }
+
         if (!this.hasUsableTicketSnapshot(ticket, id)) {
           return of<DetailState>({
             kind: 'error',
@@ -251,11 +301,16 @@ export class TicketDetail {
           });
         }
 
-        return this.loadEditOptions(ticket, role);
-      }),
+        if (!canViewTicket(session, ticket.createdById)) {
+          return of(TICKET_NOT_AVAILABLE);
+        }
 
-      catchError((error: unknown) =>
-        of(this.getLoadError(error))
+        return this.loadEditOptions(ticket, session);
+      }),
+      catchError((error: unknown) => of(this.getLoadError(error))),
+      map(view => this.authService.isCurrentSession(session)
+        ? view
+        : SESSION_UNAVAILABLE
       )
     );
   }
@@ -272,18 +327,14 @@ export class TicketDetail {
 
   private loadEditOptions(
     ticket: TicketDetailDto,
-    role: AppRole
+    session: AuthenticatedSessionContext
   ): Observable<DetailState> {
-    const permissions = getTicketEditPermissions(
-      role,
-      ticket.status
-    );
+    const permissions = getTicketEditPermissionsForSession(session, ticket);
 
     if (!permissions.classification) {
       return of<DetailState>({
         kind: 'ready',
         ticket,
-        role,
         permissions,
         lookups: null,
         optionsError: null
@@ -294,7 +345,6 @@ export class TicketDetail {
       map((lookups): ReadyState => ({
         kind: 'ready',
         ticket,
-        role,
         permissions,
         lookups,
         optionsError: null
@@ -304,7 +354,6 @@ export class TicketDetail {
         of<DetailState>({
           kind: 'ready',
           ticket,
-          role,
           permissions,
           lookups: null,
           optionsError: this.getOptionsError(error)
@@ -314,12 +363,12 @@ export class TicketDetail {
   }
 
 
-  private applyView(view: DetailState): void {
-    if (view.kind === 'ready') {
-      this.resetForm(view);
+  private applyView(loaded: ScopedDetailState): void {
+    if (loaded.view.kind === 'ready') {
+      this.resetForm(loaded.view);
     }
 
-    this.state.set(view);
+    this.loadedState.set(loaded);
   }
 
   private resetForm(view: ReadyState): void {
@@ -362,19 +411,29 @@ export class TicketDetail {
     });
   }
 
-  private saveTicket(view: ReadyState, payload: UpdateTicketRequestDto): void {
+  private saveTicket(
+    view: ReadyState,
+    session: AuthenticatedSessionContext,
+    payload: UpdateTicketRequestDto
+  ): void {
     this.saveState.set({ kind: 'saving' });
 
     this.ticketService.update(view.ticket.id, payload).pipe(
+      // A save requires one response. Cancellation must not become an empty-response error.
+      first(),
       takeUntil(this.cancelSave),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe({
       next: ticket => {
-        if (!this.isCurrentView(view)) {
+        if (!this.isCurrentView(view, session)) {
           return;
         }
 
-        if (!this.hasUsableTicketSnapshot(ticket, view.ticket.id)) {
+        const canAcceptResponse =
+          this.hasUsableTicketSnapshot(ticket, view.ticket.id) &&
+          canViewTicket(session, ticket.createdById);
+
+        if (!canAcceptResponse) {
           this.saveState.set({
             kind: 'uncertain',
             message: 'The server returned an unexpected update response.'
@@ -383,22 +442,29 @@ export class TicketDetail {
         }
 
         this.applyView({
-          ...view,
-          ticket,
-          permissions: getTicketEditPermissions(view.role, ticket.status)
+          session,
+          view: {
+            ...view,
+            ticket,
+            permissions: getTicketEditPermissionsForSession(session, ticket)
+          }
         });
         this.saveState.set({ kind: 'saved' });
       },
       error: (error: unknown) => {
-        if (this.isCurrentView(view)) {
+        if (this.isCurrentView(view, session)) {
           this.saveState.set(this.getSaveError(error, payload));
         }
       }
     });
   }
 
-  private isCurrentView(view: ReadyState): boolean {
-    return this.state() === view && this.authService.userRole() === view.role;
+  private isCurrentView(view: ReadyState, session: AuthenticatedSessionContext): boolean {
+    const loaded = this.loadedState();
+
+    return loaded.view === view &&
+      loaded.session === session &&
+      this.authService.isCurrentSession(session);
   }
 
   private getLoadError(error: unknown): DetailState {
@@ -412,7 +478,7 @@ export class TicketDetail {
       case 401:
         return { kind: 'unavailable', retryable: false };
       case 404:
-        return { kind: 'error', message: 'Ticket not found or unavailable.', retryable: false };
+        return TICKET_NOT_AVAILABLE;
       case 403:
         return { kind: 'error', message: 'You cannot access this ticket. Check your permissions.', retryable: false };
       case null:

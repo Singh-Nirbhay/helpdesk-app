@@ -94,7 +94,8 @@
   @case ('error') {
   <div class="dashboard-profile-error notice"
        data-tone="error"
-       role="alert">
+       role="alert"
+       [appRevealNotice]="profile">
 
     <p>{{ profile.message }}</p>
 
@@ -111,7 +112,8 @@
 
   @case ('unavailable') {
   <div class="dashboard-profile-recovery notice"
-       data-tone="info">
+       data-tone="info"
+       [appRevealNotice]="profile.retryable ? profile : null">
 
     <p role="status">
       Profile information is not currently loaded.

@@ -5,16 +5,17 @@ import {
   provideHttpClient,
   withInterceptors
 } from '@angular/common/http';
-
 import {
   HttpTestingController,
   provideHttpClientTesting
 } from '@angular/common/http/testing';
 
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { throwError } from 'rxjs';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { firstValueFrom, throwError } from 'rxjs';
+import type { AuthResponse } from '../models/auth.models';
 
 import {
   afterEach,
@@ -497,5 +498,215 @@ describe('authInterceptor and errorInterceptor integration', () => {
       .toBe('trace-server');
 
     expect(onError).toHaveBeenCalledOnce();
+  });
+});
+
+  @Component({ standalone: true, template: '' })
+class NotificationTestRoute {}
+
+describe('errorInterceptor session lifecycle', () => {
+  let auth: AuthService;
+  let http: HttpClient;
+  let httpTesting: HttpTestingController;
+  let notifications: NotificationService;
+
+  const loginUrl = `${apiUrl}/auth/login`;
+  const ticketUrl = `${ticketsUrl}/1`;
+
+  const initialSession: AuthResponse = {
+    accessToken: 'session-test-token',
+    expiresAtUtc: '2099-01-01T00:00:00Z',
+    email: 'agent@example.test',
+    fullName: 'Test Agent',
+    role: 'Agent',
+    userId: 'agent-test-1'
+  };
+
+  beforeEach(async () => {
+    sessionStorage.clear();
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: 'tickets', component: NotificationTestRoute },
+          { path: 'login', component: NotificationTestRoute }
+        ]),
+        provideHttpClient(
+          withInterceptors([authInterceptor, errorInterceptor])
+        ),
+        provideHttpClientTesting()
+      ]
+    });
+
+    auth = TestBed.inject(AuthService);
+    http = TestBed.inject(HttpClient);
+    httpTesting = TestBed.inject(HttpTestingController);
+    notifications = TestBed.inject(NotificationService);
+
+    await RouterTestingHarness.create('/tickets');
+  });
+
+  afterEach(() => {
+    try {
+      httpTesting.verify();
+    } finally {
+      try {
+        TestBed.resetTestingModule();
+      } finally {
+        sessionStorage.clear();
+        vi.restoreAllMocks();
+      }
+    }
+  });
+
+  async function signIn(
+    response: AuthResponse = initialSession
+  ): Promise<void> {
+    const result = firstValueFrom(auth.login({
+      email: response.email,
+      password: 'TestPassword!2026'
+    }));
+
+    httpTesting.expectOne({
+      method: 'POST',
+      url: loginUrl
+    }).flush(response);
+
+    await result;
+    expect(auth.session()).toEqual(response);
+  }
+
+  it.each([
+    {
+      scenario: 'same-account reauthentication',
+      replacement: { ...initialSession }
+    },
+    {
+      scenario: 'a same-role account switch',
+      replacement: {
+        ...initialSession,
+        accessToken: 'second-session-token',
+        email: 'second@example.test',
+        fullName: 'Second Agent',
+        userId: 'agent-test-2'
+      }
+    }
+  ])(
+    'preserves the current notification after $scenario',
+    async ({ replacement }) => {
+      await signIn();
+
+      const originalSession = auth.session();
+      const onOldError = vi.fn();
+
+      http.patch(ticketUrl, {
+        priorityId: 2,
+        rowVersion: 'AAAAAAAAAAE='
+      }).subscribe({ error: onOldError });
+
+      const oldRequest = httpTesting.expectOne({
+        method: 'PATCH',
+        url: ticketUrl
+      });
+
+      await signIn(replacement);
+
+      const currentSession = auth.session();
+      expect(currentSession).not.toBe(originalSession);
+
+      const onCurrentError = vi.fn();
+
+      http.get(ticketsUrl).subscribe({
+        error: onCurrentError
+      });
+
+      httpTesting.expectOne(ticketsUrl).flush(
+        { traceId: 'trace-current' },
+        { status: 503, statusText: 'Service Unavailable' }
+      );
+
+      const currentNotification = notifications.notification();
+
+      expect(currentNotification?.traceId).toBe('trace-current');
+
+      expect(onCurrentError).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: 503 })
+      );
+
+      oldRequest.flush(
+        { traceId: 'trace-obsolete' },
+        { status: 500, statusText: 'Server Error' }
+      );
+
+      expect(onOldError).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: 500 })
+      );
+
+      expect(notifications.notification()).toBe(currentNotification);
+      expect(auth.session()).toBe(currentSession);
+
+      httpTesting.expectNone(ticketUrl);
+    }
+  );
+
+  it('does not publish an obsolete network failure after logout', async () => {
+    await signIn();
+
+    const onError = vi.fn();
+
+    http.get(ticketUrl).subscribe({ error: onError });
+
+    const request = httpTesting.expectOne(ticketUrl);
+
+    expect(await auth.logout()).toBe(true);
+    expect(auth.session()).toBeNull();
+    expect(notifications.notification()).toBeNull();
+
+    request.error(new ProgressEvent('error'));
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 0 })
+    );
+
+    expect(notifications.notification()).toBeNull();
+  });
+
+  it('does not publish from an expired session before timer cleanup', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const expiresAt = Date.now() + 1_000;
+
+      await signIn({
+        ...initialSession,
+        expiresAtUtc: new Date(expiresAt).toISOString()
+      });
+
+      const requestSession = auth.session();
+      const onError = vi.fn();
+
+      http.get(ticketUrl).subscribe({ error: onError });
+
+      const request = httpTesting.expectOne(ticketUrl);
+
+      vi.setSystemTime(expiresAt);
+
+      expect(auth.session()).toBe(requestSession);
+      expect(auth.getToken()).toBeNull();
+
+      request.flush(null, {
+        status: 500,
+        statusText: 'Server Error'
+      });
+
+      expect(onError).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: 500 })
+      );
+
+      expect(notifications.notification()).toBeNull();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,4 +1,3 @@
-import { signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -12,7 +11,6 @@ import { Observable, of, Subject, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from '../../../../core/services/auth.service';
-import type { AppRole } from '../../../../core/models/auth.models';
 import { TicketService } from '../../services/ticket.service';
 import type {
   AssigneeLookupItemDto,
@@ -21,10 +19,65 @@ import type {
   UpdateTicketRequestDto
 } from '../../models/ticket.models';
 import { TicketDetail } from './ticket-detail';
+import { createTicketDetailAuthStub } from './ticket-detail.auth.stub';
+
+describe('ticket detail authentication fixture', () => {
+  it('replaces the session context for account switches and reauthentication', () => {
+    const auth = createTicketDetailAuthStub();
+
+    auth.signIn('Customer');
+    const firstSession = auth.session();
+    const firstContext = auth.sessionContext();
+
+    expect(firstContext).toEqual({ role: 'Customer', userId: 'customer-id' });
+    expect(auth.sessionContext()).toBe(firstContext);
+    expect(auth.isCurrentSession(firstContext)).toBe(true);
+
+    auth.signIn('Customer', 'another-customer-id');
+    const secondContext = auth.sessionContext();
+
+    expect(auth.userRole()).toBe('Customer');
+    expect(secondContext).toEqual({
+      role: 'Customer',
+      userId: 'another-customer-id'
+    });
+    expect(auth.session()).not.toBe(firstSession);
+    expect(auth.isCurrentSession(firstContext)).toBe(false);
+    expect(auth.isCurrentSession(secondContext)).toBe(true);
+
+    auth.signIn('Customer', 'another-customer-id');
+    const thirdContext = auth.sessionContext();
+
+    expect(thirdContext).toEqual(secondContext);
+    expect(thirdContext).not.toBe(secondContext);
+    expect(auth.isCurrentSession(secondContext)).toBe(false);
+    expect(auth.isCurrentSession(thirdContext)).toBe(true);
+  });
+
+  it('clears the session synchronously during logout', async () => {
+    const auth = createTicketDetailAuthStub();
+
+    auth.signIn('Agent');
+    const activeContext = auth.sessionContext();
+
+    expect(auth.isCurrentSession(activeContext)).toBe(true);
+
+    const result = auth.logout();
+
+    expect(auth.session()).toBeNull();
+    expect(auth.sessionContext()).toBeNull();
+    expect(auth.userRole()).toBeNull();
+    expect(auth.getToken()).toBeNull();
+    expect(auth.isCurrentSession(activeContext)).toBe(false);
+    expect(auth.isCurrentSession(null)).toBe(false);
+
+    await expect(result).resolves.toBe(true);
+  });
+});
 
 describe('TicketDetail', () => {
   let harness: RouterTestingHarness;
-  const role = signal<AppRole | null>('Customer');
+  let auth: ReturnType<typeof createTicketDetailAuthStub>;
   const getById = vi.fn<(id: number) => Observable<TicketDetailDto>>();
   const getLookups = vi.fn<() => Observable<LookupsResponseDto>>();
   const getAssignees = vi.fn<() => Observable<AssigneeLookupItemDto[]>>();
@@ -51,7 +104,8 @@ describe('TicketDetail', () => {
   const assignees: AssigneeLookupItemDto[] = [{ id: 'agent-id', name: 'Demo Agent' }];
 
   beforeEach(() => {
-    role.set('Customer');
+    auth = createTicketDetailAuthStub();
+    auth.signIn('Customer');
     getById.mockReset();
     getLookups.mockReset();
     getAssignees.mockReset();
@@ -64,7 +118,7 @@ describe('TicketDetail', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([{ path: 'tickets/:id', component: TicketDetail }]),
-        { provide: AuthService, useValue: { userRole: role } },
+        { provide: AuthService, useValue: auth },
         { provide: TicketService, useValue: { getById, getLookups, getAssignees, update } }
       ]
     });
@@ -159,6 +213,118 @@ function editControl(name: string): AbstractControl {
     expect(getLookups).not.toHaveBeenCalled();
   });
 
+  describe('ticket ownership boundaries', () => {
+    it.each([
+      { role: 'Customer', ownerId: 'another-customer', scenario: 'another customer' },
+      { role: 'Customer', ownerId: '', scenario: 'an invalid creator' },
+      { role: 'Agent', ownerId: '', scenario: 'an invalid creator' },
+      { role: 'Manager', ownerId: '', scenario: 'an invalid creator' },
+      { role: 'Admin', ownerId: '', scenario: 'an invalid creator' }
+    ] as const)(
+      'hides a ticket from $role when the response contains $scenario',
+      async ({ role, ownerId }) => {
+        auth.signIn(role);
+
+        const inaccessibleTicket: TicketDetailDto = {
+          ...ticket,
+          createdById: ownerId,
+          title: 'Inaccessible ticket title',
+          description: 'Inaccessible ticket description',
+          createdByName: 'Inaccessible ticket creator'
+        };
+
+        getById.mockReturnValueOnce(of(inaccessibleTicket));
+
+        await render();
+
+        expect(getById).toHaveBeenCalledExactlyOnceWith(ticket.id);
+        expect(element().textContent).toContain('Ticket not found or unavailable.');
+
+        for (const value of [
+          inaccessibleTicket.ticketNumber,
+          inaccessibleTicket.title,
+          inaccessibleTicket.description,
+          inaccessibleTicket.createdByName
+        ]) {
+          expect(element().textContent).not.toContain(value);
+        }
+
+        expect(element().querySelector('form')).toBeNull();
+        expect(element().querySelector('.state-panel button')).toBeNull();
+        expect(getLookups).not.toHaveBeenCalled();
+        expect(getAssignees).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      { role: 'Customer', ownerId: 'another-customer' },
+      { role: 'Admin', ownerId: '' }
+    ] as const)(
+      'rejects an inaccessible PATCH snapshot for $role and requires reload',
+      async ({ role, ownerId }) => {
+        auth.signIn(role);
+
+        const inaccessibleTicket: TicketDetailDto = {
+          ...freshTicket,
+          createdById: ownerId,
+          title: 'Inaccessible ticket title',
+          description: 'Inaccessible ticket description',
+          createdByName: 'Inaccessible ticket creator'
+        };
+
+        update.mockReturnValueOnce(of(inaccessibleTicket));
+
+        await render();
+        enterTitle('My draft');
+        submit();
+
+        expect(update).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+          title: 'My draft',
+          rowVersion: ticket.rowVersion
+        });
+
+        expect(element().textContent).toContain(
+          'The server returned an unexpected update response.'
+        );
+        expect(element().textContent).not.toContain('Ticket updated successfully.');
+
+        for (const value of [
+          inaccessibleTicket.title,
+          inaccessibleTicket.description,
+          inaccessibleTicket.createdByName
+        ]) {
+          expect(element().textContent).not.toContain(value);
+        }
+
+        // Retain only the previously accepted snapshot and draft.
+        expect(find<HTMLElement>('#page-title').textContent?.trim()).toBe(ticket.title);
+        expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
+        expect(editControl('description').value).toBe(ticket.description);
+        expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(true);
+        expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
+
+        submit();
+        expect(update).toHaveBeenCalledOnce();
+        expect(getById).toHaveBeenCalledOnce();
+
+        getById.mockReturnValueOnce(of(freshTicket));
+        find<HTMLButtonElement>('.ticket-detail-save-recovery button').click();
+        harness.detectChanges();
+
+        expect(getById).toHaveBeenCalledTimes(2);
+        expect(getLookups).toHaveBeenCalledTimes(2);
+        expect(element().querySelector('.ticket-detail-save-recovery')).toBeNull();
+        expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+        expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(false);
+        expect(update).toHaveBeenCalledOnce();
+
+        submit();
+        expect(update).toHaveBeenCalledOnce();
+      }
+    );
+  });
+
   it('does not request assignees or expose workflow controls for a customer', async () => {
     await render();
     expect(getLookups).toHaveBeenCalledOnce();
@@ -189,7 +355,7 @@ it.each(['InProgress', 'Resolved', 'Reopened'] as const)(
 );
 
   it.each(['Agent', 'Manager'] as const)('renders only classification and workflow controls for %s', async userRole => {
-    role.set(userRole);
+    auth.signIn(userRole);
     await render();
     expect(element().querySelector('#edit-title-input')).toBeNull();
     expect(element().querySelector('#edit-description')).toBeNull();
@@ -202,7 +368,7 @@ it.each(['InProgress', 'Resolved', 'Reopened'] as const)(
     expect(getAssignees).not.toHaveBeenCalled();  });
 
   it('renders supported update controls for Admin', async () => {
-  role.set('Admin');
+  auth.signIn('Admin');
 
   await render();
 
@@ -268,7 +434,7 @@ it.each(['InProgress', 'Resolved', 'Reopened'] as const)(
   });
 
 it('updates staff classification without changing ownership', async () => {
-  role.set('Agent');
+  auth.signIn('Agent');
 
   const assignedTicket: TicketDetailDto = {
     ...ticket,
@@ -325,12 +491,138 @@ it('updates staff classification without changing ownership', async () => {
     expect(
       find<HTMLButtonElement>('.page-header button').disabled
     ).toBe(true);
+
+    const refresh = harness.routeDebugElement?.query(By.css('.page-header button'));
+    if (!refresh) {
+      throw new Error('Refresh button is not rendered.');
+    }
+
+    // Invoke the bound handler directly to verify the reload guard as well.
+    refresh.triggerEventHandler('click', new MouseEvent('click'));
+    harness.detectChanges();
+    expect(getById).toHaveBeenCalledOnce();
+
     submit();
     expect(update).toHaveBeenCalledOnce();
     response.next(freshTicket);
     response.complete();
     harness.detectChanges();
     expect(element().textContent).toContain('Ticket updated successfully.');
+  });
+
+  describe('mutation response lifecycle', () => {
+    it('requires authoritative recovery when a PATCH completes without a response', async () => {
+      const response = new Subject<TicketDetailDto>();
+      update.mockReturnValueOnce(response);
+
+      await render();
+      enterTitle('My draft');
+      submit();
+
+      expect(find<HTMLFormElement>('form').getAttribute('aria-busy')).toBe('true');
+
+      response.complete();
+      harness.detectChanges();
+
+      expect(element().textContent).toContain('The update could not be confirmed.');
+      expect(element().querySelector('.ticket-detail-save-recovery')).not.toBeNull();
+      expect(element().querySelector('.success-panel')).toBeNull();
+      expect(find<HTMLFormElement>('form').getAttribute('aria-busy')).toBe('false');
+      expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(true);
+      expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
+      expect(find<HTMLButtonElement>('.page-header button').disabled).toBe(false);
+      expect(find<HTMLElement>('#page-title').textContent?.trim()).toBe(ticket.title);
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
+
+      submit();
+      expect(update).toHaveBeenCalledOnce();
+      expect(getById).toHaveBeenCalledOnce();
+
+      // A failed recovery read must not make the previous snapshot editable.
+      getById.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+      find<HTMLButtonElement>('.ticket-detail-save-recovery button').click();
+      harness.detectChanges();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(element().textContent).toContain('Ticket data is not currently loaded.');
+      expect(element().querySelector('form')).toBeNull();
+      expect(getLookups).toHaveBeenCalledOnce();
+      expect(update).toHaveBeenCalledOnce();
+
+      getById.mockReturnValueOnce(of(freshTicket));
+      find<HTMLButtonElement>('.ticket-detail-load-recovery button').click();
+      harness.detectChanges();
+
+      expect(getById).toHaveBeenCalledTimes(3);
+      expect(getLookups).toHaveBeenCalledTimes(2);
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+      expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(false);
+      expect(update).toHaveBeenCalledOnce();
+
+      const saved = { ...freshTicket, title: 'Reviewed edit', rowVersion: 'AAAAAAAAB9U=' };
+      update.mockReturnValueOnce(of(saved));
+      enterTitle(saved.title);
+      submit();
+
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(update).toHaveBeenNthCalledWith(2, freshTicket.id, {
+        title: saved.title,
+        rowVersion: freshTicket.rowVersion
+      });
+      expect(element().textContent).toContain('Ticket updated successfully.');
+    });
+
+    it('retains the recovery lock after an invalid first PATCH response', async () => {
+      const response = new Subject<TicketDetailDto>();
+      const teardown = vi.fn();
+      update.mockReturnValueOnce(new Observable<TicketDetailDto>(subscriber => {
+        const subscription = response.subscribe(subscriber);
+
+        return () => {
+          subscription.unsubscribe();
+          teardown();
+        };
+      }));
+
+      await render();
+      enterTitle('My draft');
+      submit();
+
+      expect(teardown).not.toHaveBeenCalled();
+
+      response.next({ ...freshTicket, rowVersion: 'invalid' });
+      harness.detectChanges();
+
+      expect(element().textContent).toContain('The server returned an unexpected update response.');
+      expect(element().querySelector('.ticket-detail-save-recovery')).not.toBeNull();
+      expect(teardown).toHaveBeenCalledOnce();
+
+      // A subsequent emission from the same save must not replace its first outcome.
+      response.next(freshTicket);
+      response.complete();
+      harness.detectChanges();
+
+      expect(element().querySelector('.success-panel')).toBeNull();
+      expect(element().querySelector('.ticket-detail-save-recovery')).not.toBeNull();
+      expect(find<HTMLElement>('#page-title').textContent?.trim()).toBe(ticket.title);
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
+      expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(true);
+      expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
+
+      submit();
+      expect(update).toHaveBeenCalledOnce();
+      expect(getById).toHaveBeenCalledOnce();
+
+      getById.mockReturnValueOnce(of(freshTicket));
+      find<HTMLButtonElement>('.ticket-detail-save-recovery button').click();
+      harness.detectChanges();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+      expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
+      expect(update).toHaveBeenCalledOnce();
+      expect(teardown).toHaveBeenCalledOnce();
+    });
   });
 
   it.each([
@@ -418,6 +710,392 @@ it('updates staff classification without changing ownership', async () => {
     expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
   });
 
+  async function settleSessionChange(): Promise<void> {
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+  }
+
+  describe('session-scoped ticket loading', () => {
+    it('skips ticket and lookup requests without an active session', async () => {
+      await auth.logout();
+      await render();
+
+      expect(getById).not.toHaveBeenCalled();
+      expect(getLookups).not.toHaveBeenCalled();
+      expect(element().querySelector('form')).toBeNull();
+      expect(element().textContent).toContain('Ticket data is not currently loaded.');
+    });
+
+    it('cancels the pending GET and reloads once for another customer', async () => {
+      const cancelled = vi.fn();
+      getById.mockReturnValueOnce(new Observable<TicketDetailDto>(() => cancelled));
+      getById.mockReturnValueOnce(of({
+        ...ticket,
+        createdById: 'customer-2',
+        title: 'Second customer ticket'
+      }));
+
+      await render();
+      expect(getById).toHaveBeenCalledTimes(1);
+
+      auth.signIn('Customer', 'customer-2');
+      await settleSessionChange();
+
+      expect(cancelled).toHaveBeenCalledOnce();
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(getById).toHaveBeenLastCalledWith(ticket.id);
+      expect(getLookups).toHaveBeenCalledOnce();
+      expect(find<HTMLInputElement>('#edit-title-input').value)
+        .toBe('Second customer ticket');
+    });
+
+    it('does not show a previous customer ticket when a new session receives it again', async () => {
+      await render();
+      enterTitle('Previous customer draft');
+
+      const title = editControl('title');
+
+      // The mock deliberately returns the original customer's snapshot again.
+      auth.signIn('Customer', 'customer-2');
+      await settleSessionChange();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(getById).toHaveBeenLastCalledWith(ticket.id);
+      expect(getLookups).toHaveBeenCalledOnce();
+      expect(element().textContent).toContain('Ticket not found or unavailable.');
+      expect(element().textContent).not.toContain(ticket.ticketNumber);
+      expect(element().textContent).not.toContain(ticket.title);
+      expect(element().textContent).not.toContain(ticket.description);
+      expect(element().textContent).not.toContain(ticket.createdByName);
+      expect(element().querySelector('form')).toBeNull();
+      expect(title.value).toBe('');
+      expect(title.disabled).toBe(true);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('cancels pending lookups when the same account reauthenticates', async () => {
+      const cancelled = vi.fn();
+      getLookups.mockReturnValueOnce(new Observable<LookupsResponseDto>(() => cancelled));
+      getById.mockReturnValueOnce(of(ticket)).mockReturnValueOnce(of(freshTicket));
+
+      await render();
+      expect(getLookups).toHaveBeenCalledOnce();
+
+      auth.signIn('Customer');
+      await settleSessionChange();
+
+      expect(cancelled).toHaveBeenCalledOnce();
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(getLookups).toHaveBeenCalledTimes(2);
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+    });
+
+    it('cancels a pending GET on logout without issuing a replacement', async () => {
+      const cancelled = vi.fn();
+      getById.mockReturnValue(new Observable<TicketDetailDto>(() => cancelled));
+      await render();
+
+      await auth.logout();
+      await settleSessionChange();
+
+      expect(cancelled).toHaveBeenCalledOnce();
+      expect(getById).toHaveBeenCalledTimes(1);
+      expect(getLookups).not.toHaveBeenCalled();
+      expect(element().querySelector('form')).toBeNull();
+      expect(element().textContent).not.toContain(ticket.ticketNumber);
+    });
+
+    it('blocks stale lookup requests before the new session emission', async () => {
+      const pending = new Subject<TicketDetailDto>();
+      getById.mockReturnValueOnce(pending).mockReturnValueOnce(of(freshTicket));
+      await render();
+
+      auth.signIn('Customer');
+      pending.next(ticket);
+      pending.complete();
+      expect(getLookups).not.toHaveBeenCalled();
+
+      await settleSessionChange();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(getLookups).toHaveBeenCalledOnce();
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+    });
+
+    it.each(['success', 'error'] as const)(
+      'hides the ticket if the session expires during lookup %s',
+      async outcome => {
+        const pending = new Subject<LookupsResponseDto>();
+        getLookups.mockReturnValueOnce(pending);
+        await render();
+        expect(getLookups).toHaveBeenCalledOnce();
+
+        // Simulate expiry before the scheduled logout clears the session signal.
+        const guard = vi.spyOn(auth, 'isCurrentSession').mockReturnValue(false);
+        try {
+          if (outcome === 'success') {
+            pending.next(lookups);
+            pending.complete();
+          } else {
+            pending.error(new Error('Lookup failed'));
+          }
+
+          harness.detectChanges();
+          expect(element().textContent).toContain('Ticket data is not currently loaded.');
+          expect(element().textContent).not.toContain(ticket.ticketNumber);
+          expect(element().querySelector('form')).toBeNull();
+        } finally {
+          guard.mockRestore();
+        }
+      }
+    );
+
+    it.each(['customer-id', 'customer-2'] as const)(
+      'clears the rendered ticket and draft when a new session begins for %s',
+      async userId => {
+        await render();
+
+        const title = editControl('title');
+        const description = editControl('description');
+        const category = editControl('categoryId');
+        const priority = editControl('priorityId');
+        const status = editControl('status');
+        const controls = [title, description, category, priority, status];
+
+        enterTitle('Previous session draft');
+        description.setValue('Previous draft description');
+        category.setValue(1);
+        priority.setValue(2);
+        title.markAsTouched();
+        title.setErrors({ serverError: 'Previous validation error' });
+
+        expect(title.dirty).toBe(true);
+        expect(title.touched).toBe(true);
+        expect(title.getError('serverError')).toBe('Previous validation error');
+
+        const pending = new Subject<TicketDetailDto>();
+        getById.mockReturnValueOnce(pending);
+
+        auth.signIn('Customer', userId);
+        await settleSessionChange();
+
+        expect(getById).toHaveBeenCalledTimes(2);
+        expect(getLookups).toHaveBeenCalledOnce();
+        expect(element().textContent).toContain('Loading ticket');
+        expect(element().textContent).not.toContain(ticket.title);
+        expect(element().textContent).not.toContain(ticket.description);
+        expect(element().textContent).not.toContain(ticket.createdByName);
+        expect(element().querySelector('form')).toBeNull();
+
+        // The backing form must also be cleared; hiding its DOM is not enough.
+        expect(controls.map(control => control.value)).toEqual(['', '', 0, 0, 'New']);
+        for (const control of controls) {
+          expect(control.disabled).toBe(true);
+          expect(control.pristine).toBe(true);
+          expect(control.untouched).toBe(true);
+          expect(control.errors).toBeNull();
+        }
+
+        const nextTicket: TicketDetailDto = {
+          ...freshTicket,
+          createdById: userId,
+          createdByName: 'Current customer',
+          description: 'Current ticket description'
+        };
+
+        pending.next(nextTicket);
+        pending.complete();
+        await settleSessionChange();
+
+        expect(getLookups).toHaveBeenCalledTimes(2);
+        expect(element().textContent).toContain(nextTicket.createdByName);
+        expect(element().textContent).toContain(nextTicket.description);
+        expect(find<HTMLInputElement>('#edit-title-input').value).toBe(nextTicket.title);
+        expect(editControl('description').value).toBe(nextTicket.description);
+        expect(editControl('categoryId').value).toBe(nextTicket.categoryId);
+        expect(editControl('priorityId').value).toBe(nextTicket.priorityId);
+        expect(editControl('title').enabled).toBe(true);
+        expect(editControl('title').pristine).toBe(true);
+        expect(editControl('status').disabled).toBe(true);
+        expect(element().textContent).not.toContain('Previous validation error');
+
+        // No draft from the previous session may be replayed.
+        submit();
+        expect(update).not.toHaveBeenCalled();
+        expect(element().textContent).toContain('No changes to save.');
+      }
+    );
+
+    it('clears the rendered ticket and draft on logout without reloading', async () => {
+      await render();
+      enterTitle('Previous session draft');
+      const title = editControl('title');
+
+      await auth.logout();
+      await settleSessionChange();
+
+      expect(getById).toHaveBeenCalledOnce();
+      expect(getLookups).toHaveBeenCalledOnce();
+      expect(element().textContent).toContain('Ticket data is not currently loaded.');
+      expect(element().textContent).not.toContain(ticket.ticketNumber);
+      expect(element().textContent).not.toContain(ticket.description);
+      expect(element().querySelector('form')).toBeNull();
+      expect(title.value).toBe('');
+      expect(title.disabled).toBe(true);
+      expect(title.pristine).toBe(true);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('rejects submission from the previous rendered view before the session emission', async () => {
+      await render();
+      enterTitle('Previous session draft');
+      const form = find<HTMLFormElement>('form');
+
+      auth.signIn('Customer', 'customer-2');
+
+      // Dispatch before change detection or waiting for the new session emission.
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+      expect(getById).toHaveBeenCalledOnce();
+      expect(update).not.toHaveBeenCalled();
+
+      getById.mockReturnValueOnce(of({
+        ...freshTicket,
+        createdById: 'customer-2'
+      }));
+      await settleSessionChange();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('skips refresh through an obsolete session before the new emission', async () => {
+      await render();
+      const refresh = find<HTMLButtonElement>('.page-header button');
+
+      auth.signIn('Customer');
+      refresh.click();
+      expect(getById).toHaveBeenCalledTimes(1);
+
+      await settleSessionChange();
+
+      expect(getById).toHaveBeenCalledTimes(2);
+      expect(getLookups).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('session-scoped ticket saves', () => {
+    async function startPendingSave(response: Observable<TicketDetailDto>): Promise<void> {
+      update.mockReturnValueOnce(response);
+      await render();
+
+      enterTitle('Original session draft');
+      submit();
+
+      expect(update).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        title: 'Original session draft',
+        rowVersion: ticket.rowVersion
+      });
+      expect(find<HTMLFormElement>('form').getAttribute('aria-busy')).toBe('true');
+      expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
+    }
+
+    it.each(['success', 'validation error'] as const)(
+      'ignores a late PATCH %s before same-account reauthentication emits',
+      async outcome => {
+        const pending = new Subject<TicketDetailDto>();
+        await startPendingSave(pending);
+        const title = editControl('title');
+        expect(title.errors).toBeNull();
+        getById.mockReturnValueOnce(of(freshTicket));
+
+        // Same role and user ID, but a new session. Deliver the response
+        // before change detection can cancel the old subscription.
+        auth.signIn('Customer');
+
+        if (outcome === 'success') {
+          pending.next({ ...freshTicket, title: 'Obsolete response' });
+          pending.complete();
+        } else {
+          pending.error(new HttpErrorResponse({
+            status: 400,
+            statusText: 'Bad Request',
+            error: { errors: { title: ['Obsolete validation error'] } }
+          }));
+        }
+
+        // A later form reset would otherwise mask a stale callback.
+        expect(getById).toHaveBeenCalledOnce();
+        expect(title.value).toBe('Original session draft');
+        expect(title.errors).toBeNull();
+
+        await settleSessionChange();
+
+        expect(getById).toHaveBeenCalledTimes(2);
+        expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+        expect(element().querySelector('.success-panel')).toBeNull();
+        expect(element().querySelector('[data-server-error]')).toBeNull();
+        expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
+        expect(update).toHaveBeenCalledOnce();
+      }
+    );
+
+    it.each([
+      { scenario: 'same-account reauthentication', userId: 'customer-id' },
+      { scenario: 'a same-role account switch', userId: 'customer-2' }
+    ])('cancels the pending PATCH on $scenario and scopes the next edit to the new load',
+      async ({ userId }) => {
+        const cancelled = vi.fn();
+        await startPendingSave(new Observable<TicketDetailDto>(() => cancelled));
+        expect(cancelled).not.toHaveBeenCalled();
+
+        const reloaded = { ...freshTicket, createdById: userId };
+        getById.mockReturnValueOnce(of(reloaded));
+        auth.signIn('Customer', userId);
+        await settleSessionChange();
+
+        expect(cancelled).toHaveBeenCalledOnce();
+        expect(getById).toHaveBeenCalledTimes(2);
+        expect(find<HTMLInputElement>('#edit-title-input').value).toBe(reloaded.title);
+        expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
+        expect(update).toHaveBeenCalledOnce();
+
+        const saved = { ...reloaded, title: 'Reviewed edit', rowVersion: 'AAAAAAAAB9U=' };
+        update.mockReturnValueOnce(of(saved));
+        enterTitle(saved.title);
+        submit();
+
+        expect(update).toHaveBeenCalledTimes(2);
+        expect(update).toHaveBeenNthCalledWith(2, reloaded.id, {
+          title: saved.title,
+          rowVersion: reloaded.rowVersion
+        });
+        expect(element().textContent).toContain('Ticket updated successfully.');
+      }
+    );
+
+    it('cancels a pending PATCH on logout and clears the draft without another GET', async () => {
+      const cancelled = vi.fn();
+      await startPendingSave(new Observable<TicketDetailDto>(() => cancelled));
+      const title = editControl('title');
+      expect(cancelled).not.toHaveBeenCalled();
+
+      await auth.logout();
+      await settleSessionChange();
+
+      expect(cancelled).toHaveBeenCalledOnce();
+      expect(title.value).toBe('');
+      expect(title.disabled).toBe(true);
+      expect(element().querySelector('form')).toBeNull();
+      expect(element().textContent).not.toContain(ticket.ticketNumber);
+      expect(element().textContent).toContain('Ticket data is not currently loaded.');
+      expect(getById).toHaveBeenCalledOnce();
+      expect(update).toHaveBeenCalledOnce();
+    });
+  });
+
   it('cancels the old read request when the ticket ID changes', async () => {
     const unsubscribe = vi.fn();
     const second = { ...ticket, id: 2, ticketNumber: 'HD-0002', title: 'Second ticket' };
@@ -464,7 +1142,7 @@ describe('permission and workflow boundaries', () => {
   it.each(['Agent', 'Manager'] as const)(
     'disables restricted content controls for %s',
     async userRole => {
-      role.set(userRole);
+      auth.signIn(userRole);
 
       await render();
 
@@ -478,7 +1156,7 @@ describe('permission and workflow boundaries', () => {
   );
 
   it('enables all supported controls for an Admin on a new ticket', async () => {
-    role.set('Admin');
+    auth.signIn('Admin');
 
     await render();
 
@@ -505,7 +1183,7 @@ describe('permission and workflow boundaries', () => {
   ] as const)(
     'keeps a closed ticket read-only for %s',
     async userRole => {
-      role.set(userRole);
+      auth.signIn(userRole);
 
       getById.mockReturnValue(of({
         ...ticket,
@@ -529,7 +1207,7 @@ describe('permission and workflow boundaries', () => {
   it.each(['InProgress', 'Resolved'] as const)(
     'allows classification but disables workflow in %s',
     async status => {
-      role.set('Agent');
+      auth.signIn('Agent');
 
       getById.mockReturnValue(of({
         ...ticket,
@@ -549,7 +1227,7 @@ describe('permission and workflow boundaries', () => {
   it.each(['New', 'Reopened'] as const)(
     'offers only the permitted status transition from %s',
     async status => {
-      role.set('Agent');
+      auth.signIn('Agent');
 
       getById.mockReturnValue(of({
         ...ticket,
@@ -579,7 +1257,7 @@ describe('permission and workflow boundaries', () => {
   it.each(['New', 'Reopened'] as const)(
     'disables workflow editing after transitioning from %s to InProgress',
     async status => {
-      role.set('Agent');
+      auth.signIn('Agent');
 
       const original: TicketDetailDto = {
         ...ticket,
@@ -627,7 +1305,7 @@ describe('permission and workflow boundaries', () => {
 
 describe('reactive form lifecycle', () => {
   it('does not let restricted invalid content block classification updates', async () => {
-    role.set('Agent');
+    auth.signIn('Agent');
 
     const original: TicketDetailDto = {
       ...ticket,
@@ -666,7 +1344,7 @@ describe('reactive form lifecycle', () => {
   });
 
   it('blocks classification submission when editable content is invalid', async () => {
-    role.set('Admin');
+    auth.signIn('Admin');
 
     await render();
 
@@ -685,7 +1363,7 @@ describe('reactive form lifecycle', () => {
   });
 
   it('restores permitted controls after edit options recover', async () => {
-    role.set('Agent');
+    auth.signIn('Agent');
 
     getLookups.mockReturnValueOnce(
       throwError(() => new Error('Lookup failed'))
@@ -710,7 +1388,7 @@ describe('reactive form lifecycle', () => {
   });
 
   it('re-enables workflow controls when navigating to an editable ticket', async () => {
-    role.set('Agent');
+    auth.signIn('Agent');
 
     const first: TicketDetailDto = {
       ...ticket,
@@ -837,7 +1515,7 @@ describe('reactive form lifecycle', () => {
     });
 
     it('rejects an invalid staff transition without losing permitted changes', async () => {
-      role.set('Agent');
+      auth.signIn('Agent');
 
       const updatedTicket: TicketDetailDto = {
         ...ticket,

@@ -8,6 +8,7 @@ import { environment } from '../../../environments/environment';
 
 import type {
   AppRole,
+  AuthenticatedSessionContext,
   AuthResponse,
   CurrentUser,
   LoginRequest,
@@ -47,6 +48,19 @@ export class AuthService {
   readonly userId = computed<string | null>(() =>
     this.isAuthenticated() ? (this._session()?.userId ?? null) : null
   );
+
+  readonly sessionContext = computed<AuthenticatedSessionContext | null>(() => {
+    const session = this._session();
+
+    if (!session || !this.isAuthenticated()) {
+      return null;
+    }
+
+    return Object.freeze({
+      userId: session.userId,
+      role: session.role
+    });
+  });
 
   constructor() {
     this.scheduleExpiration();
@@ -98,7 +112,13 @@ export class AuthService {
 
     return session.accessToken;
   }
-
+isCurrentSession(
+  context: AuthenticatedSessionContext | null
+): boolean {
+  return context !== null &&
+    context === this.sessionContext() &&
+    this.getToken() !== null;
+}
   private setSession(response: unknown): AuthResponse {
     if (!this.isValidSession(response)) {
       throw new Error('Invalid authentication response from the server.');

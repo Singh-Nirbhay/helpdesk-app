@@ -27,7 +27,7 @@ import type { ValidatorFn } from '@angular/forms';
 
 import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-
+import { RevealNoticeDirective } from '../../../shared/directives/reveal-notice.directive';
 import { finalize, switchMap } from 'rxjs';
 
 import { AuthService } from '../../../core/services/auth.service';
@@ -88,7 +88,11 @@ const passwordsMatchValidator: ValidatorFn = control => {
 @Component({
   selector: 'app-register',
   standalone: true,
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [
+   ReactiveFormsModule,
+   RouterLink,
+   RevealNoticeDirective
+  ],
   templateUrl: './register.component.html',
   styleUrl: '../auth-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush

@@ -99,6 +99,15 @@ describe('AuthService', () => {
       expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(response));
       expect(restoredService.userId()).toBe(response.userId);
       expect(Object.isFrozen(restoredService.session())).toBe(true);
+
+      const context = restoredService.sessionContext();
+
+      expect(context).toStrictEqual({
+        userId: response.userId,
+        role: response.role
+      });
+      expect(Object.isFrozen(context)).toBe(true);
+      expect(restoredService.sessionContext()).toBe(context);
     });
 
     it('discards an expired stored session on initialization', () => {
@@ -117,6 +126,7 @@ describe('AuthService', () => {
       expect(restoredService.isAuthenticated()).toBe(false);
       expect(restoredService.userRole()).toBeNull();
       expect(restoredService.userId()).toBeNull();
+      expect(restoredService.sessionContext()).toBeNull();
       expect(restoredService.getToken()).toBeNull();
       expect(sessionStorage.getItem(storageKey)).toBeNull();
     });
@@ -133,6 +143,7 @@ describe('AuthService', () => {
       expect(restoredService.isAuthenticated()).toBe(false);
       expect(restoredService.userRole()).toBeNull();
       expect(restoredService.userId()).toBeNull();
+      expect(restoredService.sessionContext()).toBeNull();
       expect(restoredService.getToken()).toBeNull();
       expect(sessionStorage.getItem(storageKey)).toBeNull();
     });
@@ -156,6 +167,7 @@ describe('AuthService', () => {
       expect(restoredService.isAuthenticated()).toBe(false);
       expect(restoredService.userRole()).toBeNull();
       expect(restoredService.userId()).toBeNull();
+      expect(restoredService.sessionContext()).toBeNull();
       expect(restoredService.getToken()).toBeNull();
       expect(sessionStorage.getItem(storageKey)).toBeNull();
     });
@@ -171,6 +183,7 @@ describe('AuthService', () => {
       expect(restoredService.isAuthenticated()).toBe(false);
       expect(restoredService.userRole()).toBeNull();
       expect(restoredService.userId()).toBeNull();
+      expect(restoredService.sessionContext()).toBeNull();
       expect(restoredService.getToken()).toBeNull();
 
       expect(sessionStorage.getItem(storageKey)).toBeNull();
@@ -228,6 +241,68 @@ describe('AuthService', () => {
       expect(service.getToken()).toBeNull();
     });
 
+    it('preserves the active session and context when a new login fails', async () => {
+      const initial = createResponse();
+
+      const firstResult = firstValueFrom(
+        service.login(credentials)
+      );
+
+      httpTesting
+        .expectOne(`${authUrl}/login`)
+        .flush(initial);
+
+      await firstResult;
+
+      const activeSession = service.session();
+      const activeContext = service.sessionContext();
+      const storedSession = sessionStorage.getItem(storageKey);
+
+      expect(activeSession).toStrictEqual(initial);
+
+      expect(activeContext).toStrictEqual({
+        userId: initial.userId,
+        role: initial.role
+      });
+
+      expect(storedSession).toBe(JSON.stringify(initial));
+
+      const secondResult = firstValueFrom(
+        service.login({
+          ...credentials,
+          email: 'another-agent@example.test'
+        })
+      );
+
+      const assertion = expect(secondResult)
+        .rejects.toMatchObject({ status: 401 });
+
+      const request = httpTesting.expectOne({
+        method: 'POST',
+        url: `${authUrl}/login`
+      });
+
+      // A pending login must preserve the current session.
+      expect(service.session()).toBe(activeSession);
+      expect(service.sessionContext()).toBe(activeContext);
+
+      request.flush(
+        { message: 'Invalid email or password' },
+        { status: 401, statusText: 'Unauthorized' }
+      );
+
+      await assertion;
+
+      expect(service.session()).toBe(activeSession);
+      expect(service.sessionContext()).toBe(activeContext);
+      expect(service.isAuthenticated()).toBe(true);
+      expect(service.userId()).toBe(initial.userId);
+      expect(service.userRole()).toBe(initial.role);
+      expect(service.getToken()).toBe(initial.accessToken);
+
+      expect(sessionStorage.getItem(storageKey)).toBe(storedSession);
+    });
+
     it('rejects an already expired authentication response', async () => {
       const response: AuthResponse = {
         ...createResponse(),
@@ -260,9 +335,24 @@ describe('AuthService', () => {
 
       const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
 
-      await service.logout();
+      expect(service.sessionContext()).toStrictEqual({
+        userId: 'agent-1',
+        role: 'Agent'
+      });
+
+      const activeContext = service.sessionContext();
+
+      expect(service.isCurrentSession(activeContext)).toBe(true);
+
+      const logoutResult = service.logout();
+
+      expect(service.sessionContext()).toBeNull();
+      expect(service.isCurrentSession(activeContext)).toBe(false);
+
+      await logoutResult;
 
       expect(service.session()).toBeNull();
+      expect(service.sessionContext()).toBeNull();
       expect(service.isAuthenticated()).toBe(false);
       expect(service.userRole()).toBeNull();
       expect(service.userId()).toBeNull();
@@ -272,6 +362,54 @@ describe('AuthService', () => {
 
       expect(navigate).toHaveBeenCalledWith(['/login'], { replaceUrl: true });
     });
+
+it('rejects an expired session context before the expiration timer runs', async () => {
+  vi.useFakeTimers();
+
+  try {
+    const now = Date.UTC(2026, 11, 17, 10, 0, 0);
+    const expiresAt = now + 1_000;
+
+    vi.setSystemTime(now);
+
+    const response: AuthResponse = {
+      ...createResponse(),
+      expiresAtUtc: new Date(expiresAt).toISOString()
+    };
+
+    const result = firstValueFrom(
+      service.login(credentials)
+    );
+
+    httpTesting
+      .expectOne(`${authUrl}/login`)
+      .flush(response);
+
+    await result;
+
+    const context = service.sessionContext();
+
+    expect(context).not.toBeNull();
+    expect(service.isCurrentSession(context)).toBe(true);
+
+    vi.setSystemTime(expiresAt - 1);
+
+    expect(service.isCurrentSession(context)).toBe(true);
+
+    // Move the clock without executing the expiration timer.
+    vi.setSystemTime(expiresAt);
+
+    expect(service.session()).toEqual(response);
+    expect(service.getToken()).toBeNull();
+    expect(service.isCurrentSession(context)).toBe(false);
+
+    vi.setSystemTime(expiresAt + 1);
+
+    expect(service.isCurrentSession(context)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
     it('clears the session and redirects when the token expires', async () => {
       vi.useFakeTimers();
@@ -303,9 +441,22 @@ describe('AuthService', () => {
 
         expect(service.isAuthenticated()).toBe(true);
 
-        await vi.advanceTimersByTimeAsync(1000);
+        const context = service.sessionContext();
+
+        expect(context).toStrictEqual({
+          userId: response.userId,
+          role: response.role
+        });
+
+        await vi.advanceTimersByTimeAsync(999);
+
+        expect(service.sessionContext()).toBe(context);
+        expect(navigate).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(1);
 
         expect(service.session()).toBeNull();
+        expect(service.sessionContext()).toBeNull();
         expect(service.isAuthenticated()).toBe(false);
         expect(service.getToken()).toBeNull();
         expect(service.userId()).toBeNull();
@@ -372,6 +523,9 @@ describe('AuthService', () => {
 
         await service.logout();
 
+        expect(service.session()).toBeNull();
+        expect(service.sessionContext()).toBeNull();
+
         const response: AuthResponse = {
           accessToken: 'late-response-token',
           expiresAtUtc: new Date(Date.now() + 60_000).toISOString(),
@@ -386,12 +540,13 @@ describe('AuthService', () => {
         await assertion;
 
         expect(service.session()).toBeNull();
+        expect(service.sessionContext()).toBeNull();
         expect(service.isAuthenticated()).toBe(false);
+        expect(service.userId()).toBeNull();
+        expect(service.userRole()).toBeNull();
         expect(service.getToken()).toBeNull();
 
         expect(sessionStorage.getItem(storageKey)).toBeNull();
-
-        expect(service.userId()).toBeNull();
       }
     );
 
@@ -432,6 +587,12 @@ describe('AuthService', () => {
         await secondResult;
 
         const latestSession = service.session();
+        const latestContext = service.sessionContext();
+
+        expect(latestContext).toStrictEqual({
+          userId: second.userId,
+          role: second.role
+        });
 
         // The older authentication finishes afterwards.
         firstRequest.flush(first);
@@ -439,6 +600,8 @@ describe('AuthService', () => {
         await firstAssertion;
 
         expect(service.session()).toBe(latestSession);
+        expect(service.sessionContext()).toBe(latestContext);
+
         expect(service.session()).toEqual(second);
         expect(service.isAuthenticated()).toBe(true);
         expect(service.userRole()).toBe(second.role);
@@ -524,6 +687,10 @@ describe('AuthService', () => {
       expect(service.userRole()).toBe('Customer');
       expect(service.userId()).toBe('customer-1');
       expect(service.getToken()).toBe('customer-token');
+      expect(service.sessionContext()).toStrictEqual({
+        userId: response.userId,
+        role: response.role
+      });
 
       expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(response));
     });
@@ -538,7 +705,13 @@ describe('AuthService', () => {
       await firstResult;
 
       const activeSession = service.session();
+      const activeContext = service.sessionContext();
       const storedSession = sessionStorage.getItem(storageKey);
+
+      expect(activeContext).toStrictEqual({
+        userId: initial.userId,
+        role: initial.role
+      });
 
       const secondResult = firstValueFrom(
         service.login({
@@ -561,6 +734,7 @@ describe('AuthService', () => {
       await assertion;
 
       expect(service.session()).toBe(activeSession);
+      expect(service.sessionContext()).toBe(activeContext);
       expect(service.isAuthenticated()).toBe(true);
       expect(service.userRole()).toBe(initial.role);
       expect(service.userId()).toBe(initial.userId);
@@ -579,6 +753,13 @@ describe('AuthService', () => {
       await firstResult;
 
       const firstSession = service.session();
+
+      const firstContext = service.sessionContext();
+
+      expect(firstContext).toStrictEqual({
+        userId: first.userId,
+        role: first.role
+      });
 
       expect(service.userRole()).toBe('Agent');
       expect(service.userId()).toBe('agent-1');
@@ -610,7 +791,70 @@ describe('AuthService', () => {
       expect(service.session()).toEqual(second);
       expect(service.session()).not.toBe(firstSession);
 
+      const secondContext = service.sessionContext();
+
+      expect(secondContext).toStrictEqual({
+        userId: second.userId,
+        role: second.role
+      });
+
+      expect(secondContext).not.toBe(firstContext);
+
+      expect(service.isCurrentSession(firstContext)).toBe(false);
+      expect(service.isCurrentSession(secondContext)).toBe(true);
+
       expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(second));
+    });
+
+    it('creates a new session context when the same account reauthenticates', async () => {
+      expect(service.sessionContext()).toBeNull();
+      expect(service.isCurrentSession(null)).toBe(false);
+
+      const response = createResponse();
+
+      const firstResult = firstValueFrom(
+        service.login(credentials)
+      );
+
+      httpTesting
+        .expectOne(`${authUrl}/login`)
+        .flush(response);
+
+      await firstResult;
+
+      const firstContext = service.sessionContext();
+
+      expect(firstContext).toStrictEqual({
+        userId: response.userId,
+        role: response.role
+      });
+
+      expect(Object.isFrozen(firstContext)).toBe(true);
+      expect(service.sessionContext()).toBe(firstContext);
+      expect(service.isCurrentSession(firstContext)).toBe(true);
+
+      const secondResult = firstValueFrom(
+        service.login(credentials)
+      );
+
+      // Starting a login must not invalidate the current session.
+      expect(service.sessionContext()).toBe(firstContext);
+
+      httpTesting
+        .expectOne(`${authUrl}/login`)
+        .flush(response);
+
+      await secondResult;
+
+      const secondContext = service.sessionContext();
+
+      // Identity fields are unchanged, but the session is new.
+      expect(secondContext).toStrictEqual(firstContext);
+      expect(secondContext).not.toBe(firstContext);
+
+      expect(service.sessionContext()).toBe(secondContext);
+      expect(service.isCurrentSession(firstContext)).toBe(false);
+      expect(service.isCurrentSession(secondContext)).toBe(true);
     });
   });
 });

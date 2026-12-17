@@ -94,7 +94,9 @@
 
     <section class="global-error-banner notice"
              data-tone="error"
-             aria-label="Application error">
+             aria-label="Application error"
+             [appRevealNotice]="error"
+             noticeRevealPriority="global">
 
       <div class="global-error-content"
            role="alert">
@@ -131,7 +133,8 @@
 
     <div class="shell-error notice"
          data-tone="error"
-         role="alert">
+         role="alert"
+         [appRevealNotice]="message">
 
       {{ message }}
 
