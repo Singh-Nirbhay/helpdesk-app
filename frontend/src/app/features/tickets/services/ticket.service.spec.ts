@@ -25,6 +25,7 @@ import type {
   UpdateTicketRequestDto,
   HandoverTicketRequestDto,
   TicketHandoverDto,
+  TicketAuditEventDto,
   LookupsResponseDto,
   AssigneeLookupItemDto
 } from '../models/ticket.models';
@@ -102,6 +103,32 @@ describe('TicketService', () => {
     request.flush(ticket);
 
     expect(await result).toEqual(ticket);
+  });
+
+  it('retrieves the role-filtered activity for the requested ticket', async () => {
+    const event: TicketAuditEventDto = {
+      id: 9,
+      ticketId: ticket.id,
+      eventType: 'AssignmentChanged',
+      actorName: 'Demo Manager',
+      actorRole: 'Manager',
+      fieldName: 'AssignedTo',
+      oldValue: 'Unassigned',
+      newValue: 'Demo Agent',
+      note: 'VPN specialist',
+      isPublic: true,
+      occurredAt: ticket.createdAt
+    };
+
+    const result = firstValueFrom(service.getTimeline(ticket.id));
+
+    const request = httpTesting.expectOne({
+      method: 'GET',
+      url: `${ticketsUrl}/${ticket.id}/timeline`
+    });
+    request.flush([event]);
+
+    expect(await result).toEqual([event]);
   });
 
   it('should create a ticket with the supplied payload', async () => {

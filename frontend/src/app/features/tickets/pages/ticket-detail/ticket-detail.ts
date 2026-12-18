@@ -35,6 +35,7 @@ import type { AuthenticatedSessionContext } from '../../../../core/models/auth.m
 import { isGlobalHttpError, parseApiError } from '../../../../core/utils/api-error.utils';
 import { resolveFormError } from '../../../../core/utils/form-validation.utils';
 import { TicketHandover } from './ticket-handover';
+import { TicketTimeline } from './ticket-timeline';
 import { TicketService } from '../../services/ticket.service';
 import {
   TICKET_STATUSES,
@@ -120,7 +121,8 @@ const UPDATE_REJECTION_MESSAGES: Readonly<
    DatePipe,
    ReactiveFormsModule,
    RevealNoticeDirective,
-   TicketHandover
+   TicketHandover,
+   TicketTimeline
  ],
   templateUrl: './ticket-detail.html',
   styleUrl: './ticket-detail.scss',
@@ -152,10 +154,24 @@ export class TicketDetail {
   });
   protected readonly saveState = signal<SaveState>({ kind: 'idle' });
   protected readonly handoverOpen = signal(false);
-  protected readonly handoverSession = computed(() => {
+  protected readonly readySession = computed(() => {
     const { session, view } = this.loadedState();
-    return session && view.kind === 'ready' && this.state() === view &&
-      canHandoverTicket(session, view.ticket) ? session : null;
+    return session && view.kind === 'ready' && this.state() === view
+      ? session
+      : null;
+  });
+  protected readonly handoverSession = computed(() => {
+    const session = this.readySession();
+    const view = this.state();
+    return session && view.kind === 'ready' && canHandoverTicket(session, view.ticket)
+      ? session
+      : null;
+  });
+  protected readonly timelineContext = computed(() => {
+    const session = this.readySession();
+    const view = this.state();
+    // Each accepted view (including an explicit reload) gives activity a fresh scope.
+    return session && view.kind === 'ready' ? { ticket: view.ticket, session } : null;
   });
   protected readonly isSaveLocked = computed(() => {
     const kind = this.saveState().kind;

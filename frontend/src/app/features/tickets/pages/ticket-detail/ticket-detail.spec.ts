@@ -15,6 +15,7 @@ import { TicketService } from '../../services/ticket.service';
 import type {
   AssigneeLookupItemDto,
   TicketHandoverDto,
+  TicketAuditEventDto,
   LookupsResponseDto,
   TicketDetailDto,
   UpdateTicketRequestDto
@@ -83,6 +84,7 @@ describe('TicketDetail', () => {
   const getLookups = vi.fn<() => Observable<LookupsResponseDto>>();
   const getAssignees = vi.fn<() => Observable<AssigneeLookupItemDto[]>>();
   const handover = vi.fn<TicketService['handover']>();
+  const getTimeline = vi.fn<TicketService['getTimeline']>();
   const update = vi.fn<(id: number, payload: UpdateTicketRequestDto) => Observable<TicketDetailDto>>();
 
   const ticket: TicketDetailDto = {
@@ -112,8 +114,10 @@ describe('TicketDetail', () => {
     getLookups.mockReset();
     getAssignees.mockReset();
     handover.mockReset();
+    getTimeline.mockReset();
     update.mockReset();
     getById.mockReturnValue(of(ticket));
+    getTimeline.mockReturnValue(of([]));
     getLookups.mockReturnValue(of(lookups));
     getAssignees.mockReturnValue(of(assignees));
     update.mockReturnValue(of(freshTicket));
@@ -122,7 +126,7 @@ describe('TicketDetail', () => {
       providers: [
         provideRouter([{ path: 'tickets/:id', component: TicketDetail }]),
         { provide: AuthService, useValue: auth },
-        { provide: TicketService, useValue: { getById, getLookups, getAssignees, update, handover } }
+        { provide: TicketService, useValue: { getById, getLookups, getAssignees, update, handover, getTimeline } }
       ]
     });
   });
@@ -186,6 +190,185 @@ function editControl(name: string): AbstractControl {
     harness.detectChanges();
   }
 
+  const createdEvent: TicketAuditEventDto = {
+    id: 1, ticketId: ticket.id, eventType: 'TicketCreated',
+    actorName: 'Demo Customer', actorRole: 'Customer', fieldName: null,
+    oldValue: null, newValue: 'New', note: null, isPublic: true,
+    occurredAt: ticket.createdAt
+  };
+  const assignmentEvent: TicketAuditEventDto = {
+    ...createdEvent, id: 2, eventType: 'AssignmentChanged',
+    actorName: 'Demo Manager', actorRole: 'Manager', fieldName: 'AssignedTo',
+    oldValue: 'Unassigned', newValue: 'Demo Agent', note: 'VPN specialist',
+    occurredAt: '2026-12-01T07:01:00Z'
+  };
+  const internalEvent: TicketAuditEventDto = {
+    ...createdEvent, id: 3, eventType: 'MetadataChanged', fieldName: 'Priority',
+    oldValue: 'Low', newValue: 'High', note: 'Internal investigation',
+    isPublic: false, occurredAt: '2026-12-01T07:02:00Z'
+  };
+  const statusEvent: TicketAuditEventDto = {
+    ...createdEvent, id: 4, eventType: 'StatusChanged', fieldName: 'Status',
+    oldValue: 'New', newValue: 'InProgress', occurredAt: '2026-12-01T07:03:00Z'
+  };
+
+  describe('activity timeline', () => {
+    function timeline(): HTMLElement {
+      return find('app-ticket-timeline');
+    }
+
+    function refreshActivity(): void {
+      find<HTMLButtonElement>('app-ticket-timeline button').click();
+      harness.detectChanges();
+    }
+
+    it.each(['Agent', 'Manager', 'Admin'] as const)(
+      'renders public and internal activity in server order for %s',
+      async role => {
+        auth.signIn(role);
+        getTimeline.mockReturnValue(of([createdEvent, assignmentEvent, internalEvent, statusEvent]));
+        await render();
+
+        expect(getTimeline).toHaveBeenCalledExactlyOnceWith(ticket.id);
+        const entries = Array.from(timeline().querySelectorAll('li'));
+        expect(entries.map(entry => entry.querySelector('h3')?.textContent?.trim()))
+          .toEqual(['Ticket created', 'Assignment changed', 'Priority updated', 'Status changed']);
+        expect(entries[1].textContent).toContain('Demo Manager');
+        expect(entries[1].textContent).toContain('Unassigned');
+        expect(entries[1].textContent).toContain('VPN specialist');
+        expect(entries[2].textContent).toContain('Internal investigation');
+        expect(entries[2].querySelector('.badge')?.textContent).toContain('Internal');
+        expect(entries[3].textContent).toContain('In progress');
+        expect(entries[0].querySelector('time')?.getAttribute('datetime')).toBe(createdEvent.occurredAt);
+      }
+    );
+
+    it('renders public customer activity without internal events or assignment reasons', async () => {
+      getTimeline.mockReturnValue(of([createdEvent, assignmentEvent, internalEvent]));
+      await render();
+
+      expect(timeline().querySelectorAll('li')).toHaveLength(2);
+      expect(timeline().textContent).toContain('Demo Agent');
+      expect(timeline().textContent).not.toContain('VPN specialist');
+      expect(timeline().textContent).not.toContain('Internal investigation');
+      expect(timeline().querySelector('.badge')).toBeNull();
+    });
+
+    it('shows an empty history and refreshes without discarding local edits', async () => {
+      await render();
+      expect(timeline().textContent).toContain('No activity to display yet.');
+
+      enterTitle('Unsubmitted draft');
+      getTimeline.mockReturnValue(of([createdEvent]));
+      refreshActivity();
+
+      expect(getTimeline).toHaveBeenCalledTimes(2);
+      expect(getById).toHaveBeenCalledOnce();
+      expect(getLookups).toHaveBeenCalledOnce();
+      expect(find<HTMLInputElement>('#edit-title-input').value).toBe('Unsubmitted draft');
+      expect(timeline().textContent).toContain('Ticket created');
+    });
+
+    it('rejects mismatched ticket activity and supports an independent retry', async () => {
+      getTimeline.mockReturnValueOnce(of([createdEvent, { ...assignmentEvent, ticketId: 2 }]));
+      await render();
+
+      expect(timeline().textContent).toContain('Unable to load ticket activity');
+      expect(timeline().querySelector('li')).toBeNull();
+      getTimeline.mockReturnValue(of([createdEvent]));
+      refreshActivity();
+      expect(timeline().textContent).toContain('Ticket created');
+    });
+
+    it('reloads activity only after an accepted PATCH response', async () => {
+      const pending = new Subject<TicketDetailDto>();
+      update.mockReturnValue(pending);
+      getTimeline.mockReturnValueOnce(of([createdEvent]));
+      getTimeline.mockReturnValue(of([createdEvent, {
+        ...internalEvent, fieldName: 'Title', oldValue: ticket.title,
+        newValue: freshTicket.title, note: null, isPublic: true
+      }]));
+      await render();
+      enterTitle(freshTicket.title);
+      submit();
+
+      expect(getTimeline).toHaveBeenCalledOnce();
+      pending.next(freshTicket);
+      harness.detectChanges();
+
+      expect(getTimeline).toHaveBeenCalledTimes(2);
+      expect(timeline().textContent).toContain('Title updated');
+      expect(getById).toHaveBeenCalledOnce();
+    });
+
+    it('cancels a pending timeline read when switching tickets', async () => {
+      const pending = new Subject<TicketAuditEventDto[]>();
+      const otherTicket = { ...ticket, id: 2, title: 'Second ticket' };
+      getById.mockImplementation(id => of(id === 1 ? ticket : otherTicket));
+      getTimeline.mockImplementation(id => id === 1
+        ? pending
+        : of([{ ...createdEvent, id: 5, ticketId: 2 }]));
+      await render();
+      expect(timeline().textContent).toContain('Loading activity');
+      expect(pending.observed).toBe(true);
+
+      await harness.navigateByUrl('/tickets/2', TicketDetail);
+      harness.detectChanges();
+      expect(pending.observed).toBe(false);
+      pending.next([assignmentEvent]);
+      harness.detectChanges();
+
+      expect(getTimeline).toHaveBeenLastCalledWith(2);
+      expect(timeline().textContent).toContain('Ticket created');
+      expect(timeline().textContent).not.toContain('Demo Agent');
+    });
+
+    it('removes loaded staff activity while a replacement customer timeline is pending', async () => {
+      auth.signIn('Manager');
+      getTimeline.mockReturnValueOnce(of([assignmentEvent, internalEvent]));
+      const customerActivity = new Subject<TicketAuditEventDto[]>();
+      getTimeline.mockReturnValue(customerActivity);
+      await render();
+      expect(timeline().textContent).toContain('Internal investigation');
+
+      auth.signIn('Customer');
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+
+      expect(timeline().textContent).toContain('Loading activity');
+      expect(element().textContent).not.toContain('Internal investigation');
+      expect(element().textContent).not.toContain('VPN specialist');
+      customerActivity.next([{ ...assignmentEvent, note: null }]);
+      harness.detectChanges();
+      expect(timeline().textContent).toContain('Demo Agent');
+      expect(getTimeline).toHaveBeenCalledTimes(2);
+    });
+
+    it('clears staff activity and cancels a refresh when the session becomes a customer', async () => {
+      auth.signIn('Manager');
+      getTimeline.mockReturnValueOnce(of([assignmentEvent, internalEvent]));
+      const pending = new Subject<TicketAuditEventDto[]>();
+      getTimeline.mockReturnValueOnce(pending);
+      getTimeline.mockReturnValue(of([createdEvent, assignmentEvent]));
+      await render();
+      expect(timeline().textContent).toContain('Internal investigation');
+
+      refreshActivity();
+      expect(pending.observed).toBe(true);
+      auth.signIn('Customer');
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+
+      expect(pending.observed).toBe(false);
+      pending.next([internalEvent]);
+      harness.detectChanges();
+      expect(getTimeline).toHaveBeenCalledTimes(3);
+      expect(timeline().textContent).not.toContain('Internal investigation');
+      expect(timeline().textContent).not.toContain('VPN specialist');
+      expect(timeline().textContent).toContain('Demo Agent');
+    });
+  });
+
   describe('ticket handover', () => {
     const assigned: TicketDetailDto = {
       ...ticket, assignedToId: 'agent-id', assignedToName: 'Demo Agent',
@@ -225,9 +408,13 @@ function editControl(name: string): AbstractControl {
     it('assigns on demand and uses the returned version on the next edit', async () => {
       await render();
       expect(getAssignees).not.toHaveBeenCalled();
+      expect(getTimeline).toHaveBeenCalledOnce();
+      getTimeline.mockReturnValue(of([createdEvent, assignmentEvent]));
       openPanel();
       fillPanel();
       send();
+      expect(getTimeline).toHaveBeenCalledTimes(2);
+      expect(find('app-ticket-timeline').textContent).toContain('VPN specialist');
       expect(handover).toHaveBeenCalledExactlyOnceWith(ticket.id, {
         toUserId: 'agent-id', reason: 'VPN specialist', rowVersion: ticket.rowVersion
       });
@@ -298,6 +485,7 @@ function editControl(name: string): AbstractControl {
         new Event('submit', { bubbles: true, cancelable: true })
       );
       expect(handover).toHaveBeenCalledOnce();
+      expect(getTimeline).toHaveBeenCalledOnce();
       expect(update).not.toHaveBeenCalled();
       expect(find<HTMLButtonElement>('.page-header button').disabled).toBe(true);
       pending.complete();
@@ -326,6 +514,7 @@ function editControl(name: string): AbstractControl {
       fillPanel();
       send();
       expect(find<HTMLFieldSetElement>('app-ticket-handover fieldset').disabled).toBe(true);
+      expect(getTimeline).toHaveBeenCalledOnce();
       reloadConflict();
       expect(element().querySelector('app-ticket-handover')).toBeNull();
       expect(getById).toHaveBeenCalledTimes(2);
@@ -376,6 +565,7 @@ function editControl(name: string): AbstractControl {
   it('rejects invalid numeric route IDs before making HTTP requests', async () => {
     await render('/tickets/2147483648');
     expect(getById).not.toHaveBeenCalled();
+    expect(getTimeline).not.toHaveBeenCalled();
     expect(element().textContent).toContain('Invalid ticket ID.');
   });
 
@@ -427,6 +617,7 @@ function editControl(name: string): AbstractControl {
         expect(element().querySelector('.state-panel button')).toBeNull();
         expect(getLookups).not.toHaveBeenCalled();
         expect(getAssignees).not.toHaveBeenCalled();
+        expect(getTimeline).not.toHaveBeenCalled();
         expect(update).not.toHaveBeenCalled();
       }
     );
@@ -897,6 +1088,7 @@ it('updates staff classification without changing ownership', async () => {
 
       expect(getById).not.toHaveBeenCalled();
       expect(getLookups).not.toHaveBeenCalled();
+      expect(getTimeline).not.toHaveBeenCalled();
       expect(element().querySelector('form')).toBeNull();
       expect(element().textContent).toContain('Ticket data is not currently loaded.');
     });

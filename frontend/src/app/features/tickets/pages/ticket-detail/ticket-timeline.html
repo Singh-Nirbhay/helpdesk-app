@@ -1,0 +1,72 @@
+@let view = state();
+
+<section class="surface-card timeline" aria-labelledby="activity-title">
+  <header class="timeline-header">
+    <h2 id="activity-title">Activity timeline</h2>
+    <button type="button" class="secondary-button"
+            [disabled]="view.kind === 'loading'" (click)="refresh()">
+      Refresh activity
+    </button>
+  </header>
+
+  <p class="timeline-summary" role="status"
+     [class.notice]="view.kind === 'error'"
+     [attr.data-tone]="view.kind === 'error' ? 'warning' : null">
+    @switch (view.kind) {
+      @case ('loading') { Loading activity... }
+      @case ('error') { {{ view.message }} }
+      @case ('ready') {
+        @if (view.events.length === 0) {
+          No activity to display yet.
+        } @else {
+          {{ view.events.length }} {{ view.events.length === 1 ? 'event' : 'events' }} · Oldest first
+        }
+      }
+    }
+  </p>
+
+  @if (view.kind === 'ready' && view.events.length > 0) {
+    <ol class="timeline-events" role="list" aria-label="Ticket activity">
+      @for (event of view.events; track event.id) {
+        <li>
+          <div class="event-header">
+            <h3>{{ eventTitle(event) }}</h3>
+            @if (!event.isPublic) {
+              <span class="badge">Internal</span>
+            }
+            <time [attr.datetime]="event.occurredAt">
+              {{ event.occurredAt | date:'dd MMM yyyy, HH:mm' }}
+            </time>
+          </div>
+
+          <p class="event-actor">
+            {{ event.actorName ?? (event.actorRole ? 'Unknown actor' : 'System') }}
+            @if (event.actorRole) { · {{ event.actorRole }} }
+          </p>
+
+          @if (event.eventType === 'TicketCreated' && event.newValue !== null) {
+            <p>Initial status: {{ displayValue(event.newValue, event) }}</p>
+          } @else if (event.oldValue !== null || event.newValue !== null) {
+            <dl class="event-values">
+              <div>
+                <dt>Before</dt>
+                <dd>{{ displayValue(event.oldValue, event) }}</dd>
+              </div>
+              <div>
+                <dt>After</dt>
+                <dd>{{ displayValue(event.newValue, event) }}</dd>
+              </div>
+            </dl>
+          }
+
+          @if (event.note) {
+            <p class="event-note">
+              <strong>{{ event.eventType === 'AssignmentChanged' ? 'Reason' : 'Note' }}:</strong>
+              {{ event.note }}
+            </p>
+          }
+        </li>
+      }
+    </ol>
+  }
+</section>

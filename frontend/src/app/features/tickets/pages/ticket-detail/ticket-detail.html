@@ -309,6 +309,10 @@
     }
   </div>
   }
+
+  @if (timelineContext(); as context) {
+    <app-ticket-timeline [context]="context" />
+  }
   }
   }
 </section>

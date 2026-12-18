@@ -17,6 +17,7 @@ import { createTicketDetailAuthStub } from './ticket-detail.auth.stub';
 
 const apiUrl = environment.apiUrl.replace(/\/+$/, '');
 const ticketUrl = `${apiUrl}/tickets/1`;
+const timelineUrl = `${ticketUrl}/timeline`;
 const lookupsUrl = `${apiUrl}/lookups`;
 const assigneesUrl = `${lookupsUrl}/assignees`;
 
@@ -102,7 +103,14 @@ describe('TicketDetail error ownership', () => {
     http.expectNone(assigneesUrl);
 
     harness.detectChanges();
+    completeTimeline();
   }
+
+  function completeTimeline(): void {
+    http.expectOne({ method: 'GET', url: timelineUrl }).flush([]);
+    harness.detectChanges();
+  }
+
   async function renderReady(userRole: AppRole = 'Customer'): Promise<void> {
     await render(userRole);
     completeLoad();
@@ -151,6 +159,47 @@ describe('TicketDetail error ownership', () => {
     http.expectNone(request => request.method === 'PATCH');
   }
 
+  it('delegates a timeline server error and recovers without resetting a draft', async () => {
+    await renderReady();
+    enterTitle('My draft');
+    find<HTMLButtonElement>('app-ticket-timeline button').click();
+    harness.detectChanges();
+    http.expectOne(timelineUrl).flush({ traceId: 'trace-timeline' }, {
+      status: 503, statusText: 'Unavailable'
+    });
+    harness.detectChanges();
+
+    expect(notifications.notification()?.traceId).toBe('trace-timeline');
+    expect(localAlert()).toBeNull();
+    expect(find('app-ticket-timeline').textContent).toContain('Activity is not currently loaded');
+    expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
+    expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(false);
+
+    notifications.dismiss();
+    find<HTMLButtonElement>('app-ticket-timeline button').click();
+    harness.detectChanges();
+    completeTimeline();
+    http.expectNone(ticketUrl);
+    http.expectNone(lookupsUrl);
+    expect(find('app-ticket-timeline').textContent).toContain('No activity');
+    expect(find<HTMLInputElement>('#edit-title-input').value).toBe('My draft');
+  });
+
+  it('keeps a forbidden timeline read local and does not reveal server details', async () => {
+    await renderReady();
+    find<HTMLButtonElement>('app-ticket-timeline button').click();
+    harness.detectChanges();
+    http.expectOne(timelineUrl).flush({ detail: 'Internal diagnostic' }, {
+      status: 403, statusText: 'Forbidden'
+    });
+    harness.detectChanges();
+
+    expect(notifications.notification()).toBeNull();
+    expect(find('app-ticket-timeline').textContent).toContain('Activity is not available');
+    expect(element().textContent).not.toContain('Internal diagnostic');
+    expect(find<HTMLFieldSetElement>('form fieldset').disabled).toBe(false);
+  });
+
   it('delegates a failed ticket GET and recovers through Retry', async () => {
     await render();
     http.expectOne(ticketUrl).flush({ traceId: 'trace-load' }, { status: 503, statusText: 'Unavailable' });
@@ -193,6 +242,7 @@ describe('TicketDetail error ownership', () => {
     http.expectOne(ticketUrl).flush(ticket);
     http.expectOne(lookupsUrl).flush({ traceId: 'trace-options' }, { status: 500, statusText: 'Server Error' });
     harness.detectChanges();
+    completeTimeline();
     expect(element().textContent).toContain('HD-0001');
     expect(element().querySelector('form')).toBeNull();
     expect(element().querySelector('.ticket-detail-options-recovery')).not.toBeNull();
@@ -208,6 +258,7 @@ describe('TicketDetail error ownership', () => {
     http.expectOne(ticketUrl).flush(ticket);
     http.expectOne(lookupsUrl).flush(null, { status: 403, statusText: 'Forbidden' });
     harness.detectChanges();
+    completeTimeline();
     expect(element().textContent).toContain('HD-0001');
     expect(element().querySelector('form')).toBeNull();
     expect(localAlert()?.textContent).toContain('You do not have permission to load ticket edit options.');
@@ -227,6 +278,7 @@ it('keeps staff metadata editing independent of assignee lookup', async () => {
   http.expectNone(assigneesUrl);
 
   harness.detectChanges();
+  completeTimeline();
 
   expect(element().textContent)
     .toContain('HD-0001');
@@ -300,6 +352,7 @@ it('keeps staff metadata editing independent of assignee lookup', async () => {
     expect(second.request.body).toEqual({ title: 'Saved title', rowVersion: ticket.rowVersion });
     second.flush(freshTicket);
     harness.detectChanges();
+    completeTimeline();
     expect(element().textContent).toContain('Ticket updated successfully.');
   });
 
@@ -423,6 +476,7 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
   });
 
   harness.detectChanges();
+  completeTimeline();
 
   expect(element().textContent)
     .toContain('Ticket updated successfully.');
@@ -478,6 +532,7 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
     expect(request.request.body).toEqual({ title: 'Reviewed change', rowVersion: freshTicket.rowVersion });
     request.flush({ ...freshTicket, title: 'Reviewed change', rowVersion: 'AAAAAAAAB9U=' });
     harness.detectChanges();
+    completeTimeline();
     expect(element().textContent).toContain('Ticket updated successfully.');
   });
 

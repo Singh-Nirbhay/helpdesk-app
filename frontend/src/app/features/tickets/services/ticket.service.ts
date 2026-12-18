@@ -11,6 +11,7 @@ import type {
   UpdateTicketRequestDto,
   HandoverTicketRequestDto,
   TicketHandoverDto,
+  TicketAuditEventDto,
   LookupsResponseDto,
   AssigneeLookupItemDto
 } from '../models/ticket.models';
@@ -54,15 +55,23 @@ export class TicketService {
       payload
     );
   }
+
   handover(
-  id: number,
-  payload: HandoverTicketRequestDto
-): Observable<TicketHandoverDto> {
-  return this.http.post<TicketHandoverDto>(
-    `${this.ticketsUrl}/${id}/handover`,
-    payload
-  );
-}
+    id: number,
+    payload: HandoverTicketRequestDto
+  ): Observable<TicketHandoverDto> {
+    return this.http.post<TicketHandoverDto>(
+      `${this.ticketsUrl}/${id}/handover`,
+      payload
+    );
+  }
+
+  getTimeline(id: number): Observable<TicketAuditEventDto[]> {
+    return this.http.get<TicketAuditEventDto[]>(
+      `${this.ticketsUrl}/${id}/timeline`
+    );
+  }
+
   getLookups(): Observable<LookupsResponseDto> {
     return this.http.get<LookupsResponseDto>(
       this.lookupsUrl
