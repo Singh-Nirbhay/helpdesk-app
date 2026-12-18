@@ -111,9 +111,11 @@ describe('TicketDetail error ownership', () => {
     harness.detectChanges();
   }
 
-  async function renderReady(userRole: AppRole = 'Customer'): Promise<void> {
+  async function renderReady(
+    userRole: AppRole = 'Customer', snapshot: TicketDetailDto = ticket
+  ): Promise<void> {
     await render(userRole);
-    completeLoad();
+    completeLoad(snapshot);
   }
 
   function enterTitle(value: string): void {
@@ -384,10 +386,11 @@ it('keeps staff metadata editing independent of assignee lookup', async () => {
   });
 
 it('keeps hidden and non-submitted fields out of inline validation', async () => {
-  await renderReady('Agent');
-  selectOption('#edit-status', 'InProgress');
-
-  submit();
+  await renderReady('Agent', {
+    ...ticket, assignedToId: 'agent-id', assignedToName: 'Demo Agent'
+  });
+  find<HTMLButtonElement>('#start-work').click();
+  harness.detectChanges();
 
   const request = http.expectOne({
     method: 'PATCH',
@@ -415,9 +418,7 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
 
   harness.detectChanges();
 
-  expect(
-    find('[data-server-error="status"]').textContent
-  ).toContain('Invalid status.');
+  expect(element().querySelector('[data-server-error="status"]')).toBeNull();
 
   expect(localAlert()?.textContent)
     .toContain('Title is not editable.');
@@ -435,7 +436,7 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
     .toContain('Review the request.');
 
   expect(localAlert()?.textContent)
-    .not.toContain('Invalid status.');
+    .toContain('Invalid status.');
 
   expect(
     element().querySelector(
@@ -451,9 +452,7 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
 
   expect(notifications.notification()).toBeNull();
 
-  // Revert the rejected status and make a permitted
-  // classification change instead.
-  selectOption('#edit-status', 'New');
+  // The rejected command must not block a separate metadata update.
   selectOption('#edit-priority', 'Medium');
 
   submit();
@@ -470,6 +469,8 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
 
   corrected.flush({
     ...freshTicket,
+    assignedToId: 'agent-id',
+    assignedToName: 'Demo Agent',
     title: ticket.title,
     priorityId: 2,
     priorityName: 'Medium'
@@ -497,6 +498,35 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
     completeLoad(freshTicket);
     expect(element().querySelector('.conflict-panel')).toBeNull();
     expect(find<HTMLInputElement>('#edit-title-input').value).toBe(freshTicket.title);
+  });
+
+  it('uses the shared uncertain-outcome recovery for Start Work', async () => {
+    await renderReady('Manager', {
+      ...ticket, assignedToId: 'manager-id', assignedToName: 'Demo Manager'
+    });
+    find<HTMLButtonElement>('#start-work').click();
+    harness.detectChanges();
+    const request = http.expectOne({ method: 'PATCH', url: ticketUrl });
+    expect(request.request.body).toStrictEqual({
+      status: 'InProgress', rowVersion: ticket.rowVersion
+    });
+    request.flush({ traceId: 'trace-start-work' }, {
+      status: 503, statusText: 'Unavailable'
+    });
+    harness.detectChanges();
+    expect(notifications.notification()?.traceId).toBe('trace-start-work');
+    expect(find<HTMLButtonElement>('#start-work').disabled).toBe(true);
+    expect(find<HTMLButtonElement>('#open-handover').disabled).toBe(true);
+    expect(find('.ticket-detail-save-recovery')).toBeTruthy();
+    expectNoPatch();
+
+    find<HTMLButtonElement>('.ticket-detail-save-recovery button').click();
+    completeLoad({
+      ...freshTicket, status: 'InProgress',
+      assignedToId: 'manager-id', assignedToName: 'Demo Manager'
+    });
+    expect(element().querySelector('#start-work')).toBeNull();
+    expect(find<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
   });
 
   it.each([500, 0, 408])('locks uncertain PATCH outcomes for status %i until reload', async status => {

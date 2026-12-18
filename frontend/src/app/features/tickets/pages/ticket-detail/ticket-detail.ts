@@ -19,6 +19,7 @@ import {
   catchError,
   combineLatest,
   distinctUntilChanged,
+  defer,
   first,
   map,
   Observable,
@@ -43,20 +44,17 @@ import {
   type TicketHandoverDto,
   type LookupsResponseDto,
   type TicketDetailDto,
-  type TicketStatus,
   type UpdateTicketRequestDto
 } from '../../models/ticket.models';
 import {
   canHandoverTicket,
+  canTransitionViaPatch,
   canViewTicket,
   getTicketEditPermissionsForSession,
   type TicketEditPermissions
 } from '../../ticket.permissions';
 
-import {
-  buildTicketUpdate,
-  type TicketUpdateRejectionReason
-} from '../../ticket-update';
+import { buildTicketUpdate } from '../../ticket-update';
 
 interface ReadyState {
   kind: 'ready';
@@ -91,6 +89,8 @@ type SaveState =
   | { kind: 'idle' }
   | { kind: 'saving' }
   | { kind: 'saved' }
+  | { kind: 'starting' }
+  | { kind: 'started' }
   | { kind: 'transferring' }
   | { kind: 'transferred'; message: string }
   | { kind: 'handover-error'; message: string }
@@ -100,18 +100,7 @@ type SaveState =
   | { kind: 'error'; message: string };
 
 
-const UPDATE_REJECTION_MESSAGES: Readonly<
-  Record<TicketUpdateRejectionReason, string>
-> = {
-  'ticket-not-editable':
-    'This ticket cannot be edited. Refresh the ticket to check its current state.',
-
-  'status-change-not-permitted':
-    'You cannot change the status of this ticket.',
-
-  'invalid-status-transition':
-    'The selected status transition is not permitted.'
-};
+type PendingCommand = 'saving' | 'starting' | 'transferring';
 
 @Component({
   selector: 'app-ticket-detail',
@@ -160,6 +149,24 @@ export class TicketDetail {
       ? session
       : null;
   });
+  protected readonly workflowRestriction = computed(() => {
+    const view = this.state();
+    const session = this.readySession();
+
+    if (view.kind !== 'ready' || !session || session.role === 'Customer' ||
+        view.permissions.workflow ||
+        !canTransitionViaPatch(view.ticket.status, 'InProgress')) {
+      return null;
+    }
+
+    if (view.ticket.assignedToId === null) {
+      return session.role === 'Agent'
+        ? 'A manager or administrator must assign this ticket before work can begin.'
+        : 'Assign this ticket to the responsible staff member before work begins.';
+    }
+
+    return 'Only the assigned staff member can start work on this ticket.';
+  });
   protected readonly handoverSession = computed(() => {
     const session = this.readySession();
     const view = this.state();
@@ -173,10 +180,13 @@ export class TicketDetail {
     // Each accepted view (including an explicit reload) gives activity a fresh scope.
     return session && view.kind === 'ready' ? { ticket: view.ticket, session } : null;
   });
+  protected readonly commandPending = computed(() => {
+    const kind = this.saveState().kind;
+    return kind === 'saving' || kind === 'starting' || kind === 'transferring';
+  });
   protected readonly isSaveLocked = computed(() => {
     const kind = this.saveState().kind;
-    return kind === 'saving' || kind === 'transferring' ||
-      kind === 'conflict' || kind === 'uncertain';
+    return this.commandPending() || kind === 'conflict' || kind === 'uncertain';
   });
 
   protected readonly form = new FormGroup({
@@ -195,9 +205,6 @@ export class TicketDetail {
     priorityId: new FormControl(0, {
       nonNullable: true,
       validators: [Validators.required, Validators.min(1)]
-    }),
-        status: new FormControl<TicketStatus>('New', {
-      nonNullable: true
     })
   });
 
@@ -224,7 +231,7 @@ export class TicketDetail {
   }
 
   protected reload(): void {
-    if (this.saveState().kind !== 'saving' && this.saveState().kind !== 'transferring') {
+    if (!this.commandPending()) {
       this.reloadRequests.next();
     }
   }
@@ -233,8 +240,28 @@ export class TicketDetail {
   protected hasDraft(ticket: TicketDetailDto): boolean {
     const values = this.form.getRawValue();
     return values.title !== ticket.title || values.description !== ticket.description ||
-      values.categoryId !== ticket.categoryId || values.priorityId !== ticket.priorityId ||
-      values.status !== ticket.status;
+      values.categoryId !== ticket.categoryId || values.priorityId !== ticket.priorityId;
+  }
+
+  protected discardChanges(): void {
+    const { view, session } = this.loadedState();
+    if (view.kind !== 'ready' || !session || !this.canSubmit(view, session)) return;
+
+    this.resetForm(view);
+    this.saveState.set({ kind: 'idle' });
+  }
+
+  protected startWork(): void {
+    const { view, session } = this.loadedState();
+    if (view.kind !== 'ready' || !session || !this.isCurrentView(view, session) ||
+        !view.permissions.workflow ||
+        !canTransitionViaPatch(view.ticket.status, 'InProgress') ||
+        this.handoverOpen() || this.isSaveLocked() || this.hasDraft(view.ticket)) return;
+
+    this.saveTicket(view, session, {
+      rowVersion: view.ticket.rowVersion,
+      status: 'InProgress'
+    }, 'starting');
   }
 
   protected openHandover(): void {
@@ -267,15 +294,9 @@ export class TicketDetail {
       rowVersion: view.ticket.rowVersion
     };
 
-    this.saveState.set({ kind: 'transferring' });
-    this.ticketService.handover(view.ticket.id, payload).pipe(
-      first(),
-      takeUntil(this.cancelSave),
-      takeUntilDestroyed(this.destroyRef)
-    ).subscribe({
-      next: response => {
-        if (!this.isCurrentView(view, session)) return;
-
+    this.runCommand(view, session, 'transferring',
+      () => this.ticketService.handover(view.ticket.id, payload),
+      response => {
         if (!this.acceptsHandover(response, view.ticket, session, payload)) {
           this.saveState.set({
             kind: 'uncertain',
@@ -291,12 +312,8 @@ export class TicketDetail {
           message: 'Ticket assigned to ' + response.ticket.assignedToName + '.'
         });
       },
-      error: (error: unknown) => {
-        if (this.isCurrentView(view, session)) {
-          this.saveState.set(this.getHandoverError(error));
-        }
-      }
-    });
+      error => this.getHandoverError(error)
+    );
   }
 
   private acceptsHandover(
@@ -363,7 +380,7 @@ export class TicketDetail {
       case 'rejected':
         this.saveState.set({
           kind: 'error',
-          message: UPDATE_REJECTION_MESSAGES[result.reason]
+          message: 'This ticket cannot be edited. Refresh the ticket to check its current state.'
         });
         return;
     }
@@ -396,8 +413,7 @@ export class TicketDetail {
       title: { value: '', disabled: true },
       description: { value: '', disabled: true },
       categoryId: { value: 0, disabled: true },
-      priorityId: { value: 0, disabled: true },
-      status: { value: 'New', disabled: true }
+      priorityId: { value: 0, disabled: true }
     });
   }
 
@@ -513,9 +529,6 @@ export class TicketDetail {
     const canEditContent =
       canEditClassification && permissions.content;
 
-    const canChangeStatus =
-      canEditClassification && permissions.workflow;
-
     this.form.reset({
       title: {
         value: ticket.title,
@@ -535,11 +548,6 @@ export class TicketDetail {
       priorityId: {
         value: ticket.priorityId,
         disabled: !canEditClassification
-      },
-
-      status: {
-        value: ticket.status,
-        disabled: !canChangeStatus
       }
     });
   }
@@ -562,24 +570,21 @@ export class TicketDetail {
   private saveTicket(
     view: ReadyState,
     session: AuthenticatedSessionContext,
-    payload: UpdateTicketRequestDto
+    payload: UpdateTicketRequestDto,
+    command: 'saving' | 'starting' = 'saving'
   ): void {
-    this.saveState.set({ kind: 'saving' });
-
-    this.ticketService.update(view.ticket.id, payload).pipe(
-      // A save requires one response. Cancellation must not become an empty-response error.
-      first(),
-      takeUntil(this.cancelSave),
-      takeUntilDestroyed(this.destroyRef)
-    ).subscribe({
-      next: ticket => {
-        if (!this.isCurrentView(view, session)) {
-          return;
-        }
-
+    this.runCommand(view, session, command,
+      () => this.ticketService.update(view.ticket.id, payload),
+      ticket => {
         const canAcceptResponse =
           this.hasUsableTicketSnapshot(ticket, view.ticket.id) &&
-          canViewTicket(session, ticket.createdById);
+          canViewTicket(session, ticket.createdById) &&
+          (command !== 'starting' || (
+            ticket.status === 'InProgress' &&
+            ticket.createdById === view.ticket.createdById &&
+            ticket.assignedToId === session.userId &&
+            ticket.rowVersion !== view.ticket.rowVersion
+          ));
 
         if (!canAcceptResponse) {
           this.saveState.set({
@@ -590,12 +595,34 @@ export class TicketDetail {
         }
 
         this.acceptTicket(view, session, ticket);
-        this.saveState.set({ kind: 'saved' });
+        this.saveState.set({ kind: command === 'starting' ? 'started' : 'saved' });
+      },
+      error => this.getSaveError(error, payload)
+    );
+  }
+
+  private runCommand<T>(
+    view: ReadyState,
+    session: AuthenticatedSessionContext,
+    command: PendingCommand,
+    request: () => Observable<T>,
+    accept: (response: T) => void,
+    failure: (error: unknown) => SaveState
+  ): void {
+    if (this.isSaveLocked() || !this.isCurrentView(view, session)) return;
+
+    // Acquire the shared lock before creating or subscribing to the request.
+    this.saveState.set({ kind: command });
+    defer(request).pipe(
+      first(),
+      takeUntil(this.cancelSave),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: response => {
+        if (this.isCurrentView(view, session)) accept(response);
       },
       error: (error: unknown) => {
-        if (this.isCurrentView(view, session)) {
-          this.saveState.set(this.getSaveError(error, payload));
-        }
+        if (this.isCurrentView(view, session)) this.saveState.set(failure(error));
       }
     });
   }

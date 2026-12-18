@@ -1,32 +1,24 @@
 import {
   TICKET_STATUSES,
   type TicketDetailDto,
-  type TicketStatus,
   type UpdateTicketRequestDto
 } from './models/ticket.models';
 
-import {
-  canTransitionViaPatch,
-  type TicketEditPermissions
-} from './ticket.permissions';
+import type { TicketEditPermissions } from './ticket.permissions';
 
 export interface TicketEditValues {
   title: string;
   description: string;
   categoryId: number;
   priorityId: number;
-  status: TicketStatus;
 }
 
-export type TicketUpdateRejectionReason =
-  | 'ticket-not-editable'
-  | 'status-change-not-permitted'
-  | 'invalid-status-transition';
+type MetadataUpdatePayload = Omit<UpdateTicketRequestDto, 'status'>;
 
 export type TicketUpdateResult =
-  | { kind: 'ready'; payload: UpdateTicketRequestDto }
+  | { kind: 'ready'; payload: MetadataUpdatePayload }
   | { kind: 'unchanged' }
-  | { kind: 'rejected'; reason: TicketUpdateRejectionReason };
+  | { kind: 'rejected'; reason: 'ticket-not-editable' };
 
 export function buildTicketUpdate(
   original: TicketDetailDto,
@@ -39,8 +31,7 @@ export function buildTicketUpdate(
 
   const hasEditPermission =
     permissions.content ||
-    permissions.classification ||
-    permissions.workflow;
+    permissions.classification;
 
   if (!isEditableStatus || !hasEditPermission) {
     return {
@@ -49,26 +40,7 @@ export function buildTicketUpdate(
     };
   }
 
-  const statusChanged = values.status !== original.status;
-
-  if (statusChanged && !permissions.workflow) {
-    return {
-      kind: 'rejected',
-      reason: 'status-change-not-permitted'
-    };
-  }
-
-  if (
-    statusChanged &&
-    !canTransitionViaPatch(original.status, values.status)
-  ) {
-    return {
-      kind: 'rejected',
-      reason: 'invalid-status-transition'
-    };
-  }
-
-  const payload: UpdateTicketRequestDto = {
+  const payload: MetadataUpdatePayload = {
     rowVersion: original.rowVersion
   };
 
@@ -93,10 +65,6 @@ export function buildTicketUpdate(
     if (values.priorityId !== original.priorityId) {
       payload.priorityId = values.priorityId;
     }
-  }
-
-  if (statusChanged) {
-    payload.status = values.status;
   }
 
   return Object.keys(payload).length === 1

@@ -101,6 +101,16 @@ describe('TicketDetail', () => {
   const freshTicket: TicketDetailDto = {
     ...ticket, title: 'Updated title', rowVersion: 'AAAAAAAAB9Q='
   };
+  function assignedTicket(
+    role: 'Agent' | 'Manager' | 'Admin',
+    snapshot: TicketDetailDto = ticket
+  ): TicketDetailDto {
+    return {
+      ...snapshot,
+      assignedToId: role.toLowerCase() + '-id',
+      assignedToName: 'Demo ' + role
+    };
+  }
   const lookups: LookupsResponseDto = {
     categories: [{ id: 1, name: 'General' }, { id: 2, name: 'Technical' }],
     priorities: [{ id: 2, name: 'Medium' }, { id: 3, name: 'High' }]
@@ -474,6 +484,7 @@ function editControl(name: string): AbstractControl {
     });
 
     it('blocks duplicate handovers and PATCH while ownership is changing', async () => {
+      getById.mockReturnValue(of(assignedTicket('Manager')));
       const pending = new Subject<TicketHandoverDto>();
       handover.mockReturnValue(pending);
       await render();
@@ -484,6 +495,8 @@ function editControl(name: string): AbstractControl {
       find<HTMLFormElement>('form[aria-busy="false"]').dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true })
       );
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(true);
+      find<HTMLButtonElement>('#start-work').dispatchEvent(new Event('click', { bubbles: true }));
       expect(handover).toHaveBeenCalledOnce();
       expect(getTimeline).toHaveBeenCalledOnce();
       expect(update).not.toHaveBeenCalled();
@@ -695,7 +708,7 @@ function editControl(name: string): AbstractControl {
     expect(getLookups).toHaveBeenCalledOnce();
     expect(getAssignees).not.toHaveBeenCalled();
     expect(element().querySelector('#edit-title-input')).not.toBeNull();
-    expect(element().querySelector('#edit-status')).toBeNull();
+    expect(element().querySelector('#start-work')).toBeNull();
     expect(element().querySelector('#edit-assignee')).toBeNull();
   });
 
@@ -721,12 +734,13 @@ it.each(['InProgress', 'Resolved', 'Reopened'] as const)(
 
   it.each(['Agent', 'Manager'] as const)('renders only classification and workflow controls for %s', async userRole => {
     auth.signIn(userRole);
+    getById.mockReturnValue(of(assignedTicket(userRole)));
     await render();
     expect(element().querySelector('#edit-title-input')).toBeNull();
     expect(element().querySelector('#edit-description')).toBeNull();
     expect(element().querySelector('#edit-category')).not.toBeNull();
     expect(element().querySelector('#edit-priority')).not.toBeNull();
-    expect(element().querySelector('#edit-status')).not.toBeNull();
+    expect(element().querySelector('#start-work')).not.toBeNull();
     expect(element().querySelector('#edit-assignee'))
          .toBeNull();
 
@@ -734,6 +748,7 @@ it.each(['InProgress', 'Resolved', 'Reopened'] as const)(
 
   it('renders supported update controls for Admin', async () => {
   auth.signIn('Admin');
+  getById.mockReturnValue(of(assignedTicket('Admin')));
 
   await render();
 
@@ -742,7 +757,7 @@ it.each(['InProgress', 'Resolved', 'Reopened'] as const)(
     '#edit-description',
     '#edit-category',
     '#edit-priority',
-    '#edit-status'
+    '#start-work'
   ];
 
   for (const selector of selectors) {
@@ -1226,8 +1241,7 @@ it('updates staff classification without changing ownership', async () => {
         const description = editControl('description');
         const category = editControl('categoryId');
         const priority = editControl('priorityId');
-        const status = editControl('status');
-        const controls = [title, description, category, priority, status];
+        const controls = [title, description, category, priority];
 
         enterTitle('Previous session draft');
         description.setValue('Previous draft description');
@@ -1255,7 +1269,7 @@ it('updates staff classification without changing ownership', async () => {
         expect(element().querySelector('form')).toBeNull();
 
         // The backing form must also be cleared; hiding its DOM is not enough.
-        expect(controls.map(control => control.value)).toEqual(['', '', 0, 0, 'New']);
+        expect(controls.map(control => control.value)).toEqual(['', '', 0, 0]);
         for (const control of controls) {
           expect(control.disabled).toBe(true);
           expect(control.pristine).toBe(true);
@@ -1283,7 +1297,7 @@ it('updates staff classification without changing ownership', async () => {
         expect(editControl('priorityId').value).toBe(nextTicket.priorityId);
         expect(editControl('title').enabled).toBe(true);
         expect(editControl('title').pristine).toBe(true);
-        expect(editControl('status').disabled).toBe(true);
+        expect(element().querySelector('#start-work')).toBeNull();
         expect(element().textContent).not.toContain('Previous validation error');
 
         // No draft from the previous session may be replayed.
@@ -1501,14 +1515,14 @@ describe('permission and workflow boundaries', () => {
     expect(editControl('categoryId').enabled).toBe(true);
     expect(editControl('priorityId').enabled).toBe(true);
 
-    expect(editControl('status').disabled).toBe(true);
-    expect(element().querySelector('#edit-status')).toBeNull();
+    expect(element().querySelector('#start-work')).toBeNull();
   });
 
   it.each(['Agent', 'Manager'] as const)(
     'disables restricted content controls for %s',
     async userRole => {
       auth.signIn(userRole);
+      getById.mockReturnValue(of(assignedTicket(userRole)));
 
       await render();
 
@@ -1517,7 +1531,7 @@ describe('permission and workflow boundaries', () => {
 
       expect(editControl('categoryId').enabled).toBe(true);
       expect(editControl('priorityId').enabled).toBe(true);
-      expect(editControl('status').enabled).toBe(true);
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(false);
     }
   );
 
@@ -1530,8 +1544,7 @@ describe('permission and workflow boundaries', () => {
       'title',
       'description',
       'categoryId',
-      'priorityId',
-      'status'
+      'priorityId'
     ];
 
     for (const control of controls) {
@@ -1562,6 +1575,8 @@ describe('permission and workflow boundaries', () => {
       expect(element().textContent)
         .toContain('Closed tickets cannot be modified.');
 
+      expect(element().querySelector('#start-work')).toBeNull();
+      expect(element().textContent).toContain('Customer verified');
       expect(element().querySelector('form')).toBeNull();
 
       expect(getLookups).not.toHaveBeenCalled();
@@ -1585,8 +1600,7 @@ describe('permission and workflow boundaries', () => {
       expect(editControl('categoryId').enabled).toBe(true);
       expect(editControl('priorityId').enabled).toBe(true);
 
-      expect(editControl('status').disabled).toBe(true);
-      expect(element().querySelector('#edit-status')).toBeNull();
+      expect(element().querySelector('#start-work')).toBeNull();
     }
   );
 
@@ -1596,27 +1610,15 @@ describe('permission and workflow boundaries', () => {
       auth.signIn('Agent');
 
       getById.mockReturnValue(of({
-        ...ticket,
+        ...assignedTicket('Agent'),
         status
       }));
 
       await render();
 
-      const select = find<HTMLSelectElement>('#edit-status');
-
-      const options = Array.from(
-        select.options,
-        option => option.textContent?.trim()
-      );
-
-      expect(options).toStrictEqual([
-        status,
-        'InProgress'
-      ]);
-
-      expect(
-        select.selectedOptions[0]?.textContent?.trim()
-      ).toBe(status);
+      expect(find<HTMLButtonElement>('#start-work').textContent).toContain('Start Work');
+      expect(element().querySelector('#edit-status')).toBeNull();
+      expect(element().querySelector('[data-status="' + status + '"]')).not.toBeNull();
     }
   );
 
@@ -1626,7 +1628,7 @@ describe('permission and workflow boundaries', () => {
       auth.signIn('Agent');
 
       const original: TicketDetailDto = {
-        ...ticket,
+        ...assignedTicket('Agent'),
         status
       };
 
@@ -1641,8 +1643,8 @@ describe('permission and workflow boundaries', () => {
 
       await render();
 
-      selectOption('#edit-status', 'InProgress');
-      submit();
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
 
       expect(update).toHaveBeenCalledExactlyOnceWith(
         original.id,
@@ -1653,14 +1655,13 @@ describe('permission and workflow boundaries', () => {
       );
 
       expect(element().textContent)
-        .toContain('Ticket updated successfully.');
+        .toContain('Work started successfully.');
 
       expect(
         element().querySelector('[data-status="InProgress"]')
       ).not.toBeNull();
 
-      expect(element().querySelector('#edit-status')).toBeNull();
-      expect(editControl('status').disabled).toBe(true);
+      expect(element().querySelector('#start-work')).toBeNull();
 
       expect(editControl('categoryId').enabled).toBe(true);
       expect(editControl('priorityId').enabled).toBe(true);
@@ -1730,6 +1731,7 @@ describe('reactive form lifecycle', () => {
 
   it('restores permitted controls after edit options recover', async () => {
     auth.signIn('Agent');
+    getById.mockReturnValue(of(assignedTicket('Agent')));
 
     getLookups.mockReturnValueOnce(
       throwError(() => new Error('Lookup failed'))
@@ -1750,7 +1752,7 @@ describe('reactive form lifecycle', () => {
 
     expect(editControl('categoryId').enabled).toBe(true);
     expect(editControl('priorityId').enabled).toBe(true);
-    expect(editControl('status').enabled).toBe(true);
+    expect(find<HTMLButtonElement>('#start-work').disabled).toBe(false);
   });
 
   it('re-enables workflow controls when navigating to an editable ticket', async () => {
@@ -1762,7 +1764,7 @@ describe('reactive form lifecycle', () => {
     };
 
     const second: TicketDetailDto = {
-      ...ticket,
+      ...assignedTicket('Agent'),
       id: 2,
       ticketNumber: 'HD-0002',
       title: 'Second ticket',
@@ -1775,8 +1777,7 @@ describe('reactive form lifecycle', () => {
 
     await render();
 
-    expect(editControl('status').disabled).toBe(true);
-    expect(element().querySelector('#edit-status')).toBeNull();
+    expect(element().querySelector('#start-work')).toBeNull();
 
     await harness.navigateByUrl('/tickets/2', TicketDetail);
     harness.detectChanges();
@@ -1784,13 +1785,12 @@ describe('reactive form lifecycle', () => {
     expect(getById).toHaveBeenLastCalledWith(2);
     expect(element().textContent).toContain('HD-0002');
 
-    expect(editControl('status').enabled).toBe(true);
-    expect(editControl('status').value).toBe('New');
+    expect(find<HTMLButtonElement>('#start-work').disabled).toBe(false);
 
     expect(editControl('title').disabled).toBe(true);
 
     expect(
-      element().querySelector('#edit-status')
+      element().querySelector('#start-work')
     ).not.toBeNull();
 
     expect(update).not.toHaveBeenCalled();
@@ -1828,7 +1828,7 @@ describe('reactive form lifecycle', () => {
     expect(editControl('description').enabled).toBe(true);
     expect(editControl('categoryId').enabled).toBe(true);
     expect(editControl('priorityId').enabled).toBe(true);
-    expect(editControl('status').disabled).toBe(true);
+    expect(element().querySelector('#start-work')).toBeNull();
 
     expect(
       find<HTMLInputElement>('#edit-title-input').value
@@ -1838,96 +1838,220 @@ describe('reactive form lifecycle', () => {
   });
 });
 
-  describe('rejected submission handling', () => {
-    it('rejects an unauthorized customer status change and preserves the draft', async () => {
+  describe('dedicated Start Work command', () => {
+    it('does not expose a workflow control to the customer', async () => {
       await render();
-
+      expect(element().querySelector('#start-work')).toBeNull();
+      expect(element().querySelector('#edit-status')).toBeNull();
       enterTitle('Updated title');
-
-      const statusControl = editControl('status');
-      expect(statusControl.disabled).toBe(true);
-
-      // Simulate an unexpected value in a restricted form control.
-      statusControl.setValue('InProgress');
-
       submit();
-
-      expect(update).not.toHaveBeenCalled();
-
-      expect(find<HTMLElement>('.notice.error-panel').textContent)
-        .toContain('You cannot change the status of this ticket.');
-
-      expect(find<HTMLInputElement>('#edit-title-input').value)
-        .toBe('Updated title');
-
-      expect(find<HTMLButtonElement>('button[type="submit"]').disabled)
-        .toBe(false);
-
-      // Correct the rejected form state and submit again.
-      statusControl.setValue('New');
-
-      submit();
-
-      expect(update).toHaveBeenCalledExactlyOnceWith(
-        ticket.id,
-        {
-          title: 'Updated title',
-          rowVersion: ticket.rowVersion
-        }
-      );
-
-      expect(element().textContent)
-        .toContain('Ticket updated successfully.');
+      expect(update).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        title: 'Updated title', rowVersion: ticket.rowVersion
+      });
     });
 
-    it('rejects an invalid staff transition without losing permitted changes', async () => {
+    it.each(['Agent', 'Manager', 'Admin'] as const)(
+      'keeps Start Work unavailable for %s without current assignment',
+      async role => {
+        auth.signIn(role);
+        await render();
+        expect(element().querySelector('#start-work')).toBeNull();
+        expect(find('#workflow-restriction').textContent).toMatch(/assign/i);
+        expect(editControl('priorityId').enabled).toBe(true);
+
+        const other = role === 'Agent' ? 'Manager' : 'Agent';
+        getById.mockReturnValue(of(assignedTicket(other)));
+        find<HTMLButtonElement>('.page-header button').click();
+        harness.detectChanges();
+        expect(element().querySelector('#start-work')).toBeNull();
+        expect(find('#workflow-restriction').textContent)
+          .toContain('Only the assigned staff member');
+        expect(update).not.toHaveBeenCalled();
+
+        getById.mockReturnValue(of(assignedTicket(role)));
+        find<HTMLButtonElement>('.page-header button').click();
+        harness.detectChanges();
+        expect(find<HTMLButtonElement>('#start-work').disabled).toBe(false);
+      }
+    );
+
+    it('removes Start Work after a conflict reload reveals a new owner', async () => {
       auth.signIn('Agent');
-
-      const updatedTicket: TicketDetailDto = {
-        ...ticket,
-        status: 'InProgress',
-        priorityId: 2,
-        priorityName: 'Medium',
-        rowVersion: freshTicket.rowVersion
-      };
-
-      update.mockReturnValue(of(updatedTicket));
-
+      getById.mockReturnValue(of(assignedTicket('Agent')));
+      update.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
       await render();
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
+      expect(find('.conflict-panel')).toBeTruthy();
 
+      getById.mockReturnValue(of(assignedTicket('Manager', freshTicket)));
+      reloadConflict();
+      expect(element().querySelector('#start-work')).toBeNull();
+      expect(find('#workflow-restriction').textContent)
+        .toContain('Only the assigned staff member');
+      expect(element().querySelector('#open-handover')).toBeNull();
+      expect(update).toHaveBeenCalledOnce();
+    });
+
+    it('rejects a Start Work response that unexpectedly loses ownership', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValue(of(assignedTicket('Agent')));
+      update.mockReturnValue(of({
+        ...freshTicket, status: 'InProgress'
+      }));
+      await render();
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
+      expect(find('.ticket-detail-save-recovery')).toBeTruthy();
+      expect(element().querySelector('[data-status="New"]')).not.toBeNull();
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(true);
+      expect(getTimeline).toHaveBeenCalledOnce();
+    });
+
+    it('protects a classification draft and uses the latest version after saving', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValue(of(assignedTicket('Agent')));
+      const classified = {
+        ...assignedTicket('Agent'), priorityId: 2, priorityName: 'Medium', rowVersion: freshTicket.rowVersion
+      };
+      update.mockReturnValueOnce(of(classified)).mockReturnValueOnce(of({
+        ...classified, status: 'InProgress', rowVersion: 'AAAAAAAAB9U='
+      }));
+      await render();
       selectOption('#edit-priority', 'Medium');
-
-      // Simulate a status not permitted by the current workflow.
-      editControl('status').setValue('Resolved');
-
-      submit();
-
+      harness.detectChanges();
+      const start = find<HTMLButtonElement>('#start-work');
+      expect(start.disabled).toBe(true);
+      start.dispatchEvent(new Event('click', { bubbles: true }));
       expect(update).not.toHaveBeenCalled();
-
-      expect(find<HTMLElement>('.notice.error-panel').textContent)
-        .toContain('The selected status transition is not permitted.');
-
       expect(editControl('priorityId').value).toBe(2);
-
-      expect(find<HTMLButtonElement>('button[type="submit"]').disabled)
-        .toBe(false);
-
-      // Correct the transition without losing the priority change.
-      selectOption('#edit-status', 'InProgress');
-
       submit();
+      expect(update).toHaveBeenNthCalledWith(1, ticket.id, {
+        priorityId: 2, rowVersion: ticket.rowVersion
+      });
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
+      expect(update).toHaveBeenNthCalledWith(2, ticket.id, {
+        status: 'InProgress', rowVersion: classified.rowVersion
+      });
+      expect(getTimeline).toHaveBeenCalledTimes(3);
+      expect(element().querySelector('#start-work')).toBeNull();
+    });
 
-      expect(update).toHaveBeenCalledExactlyOnceWith(
-        ticket.id,
-        {
-          priorityId: 2,
-          status: 'InProgress',
-          rowVersion: ticket.rowVersion
-        }
-      );
+    it('allows explicitly discarding the metadata draft before starting work', async () => {
+      auth.signIn('Admin');
+      getById.mockReturnValue(of(assignedTicket('Admin')));
+      await render();
+      enterTitle('Unsaved draft');
+      harness.detectChanges();
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(true);
+      const discard = Array.from(element().querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent?.trim() === 'Discard changes');
+      expect(discard).toBeDefined();
+      discard!.click();
+      harness.detectChanges();
+      expect(editControl('title').value).toBe(ticket.title);
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(false);
+      expect(update).not.toHaveBeenCalled();
+    });
 
-      expect(element().textContent)
-        .toContain('Ticket updated successfully.');
+    it('locks other mutations and refresh synchronously while Start Work is pending', async () => {
+      auth.signIn('Manager');
+      getById.mockReturnValue(of(assignedTicket('Manager')));
+      const pending = new Subject<TicketDetailDto>();
+      update.mockReturnValue(pending);
+      await render();
+      const start = find<HTMLButtonElement>('#start-work');
+      start.click();
+      start.dispatchEvent(new Event('click', { bubbles: true }));
+      submit();
+      find<HTMLButtonElement>('#open-handover').dispatchEvent(new Event('click', { bubbles: true }));
+      harness.detectChanges();
+      expect(update).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        status: 'InProgress', rowVersion: ticket.rowVersion
+      });
+      expect(find<HTMLButtonElement>('#open-handover').disabled).toBe(true);
+      expect(find<HTMLButtonElement>('.page-header button').disabled).toBe(true);
+      expect(element().querySelector('app-ticket-handover')).toBeNull();
+      expect(getTimeline).toHaveBeenCalledOnce();
+      pending.error(new HttpErrorResponse({ status: 409 }));
+      harness.detectChanges();
+      expect(find('.conflict-panel')).toBeTruthy();
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(true);
+      expect(find<HTMLButtonElement>('#open-handover').disabled).toBe(true);
+      reloadConflict();
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(false);
+    });
+
+    it('uses the accepted Start Work version for the next metadata save', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValue(of(assignedTicket('Agent')));
+      const started: TicketDetailDto = {
+        ...assignedTicket('Agent'), status: 'InProgress', rowVersion: freshTicket.rowVersion
+      };
+      const classified: TicketDetailDto = {
+        ...started, priorityId: 2, priorityName: 'Medium', rowVersion: 'AAAAAAAAB9U='
+      };
+      update.mockReturnValueOnce(of(started)).mockReturnValueOnce(of(classified));
+      await render();
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
+      expect(element().querySelector('#edit-status')).toBeNull();
+      selectOption('#edit-priority', 'Medium');
+      submit();
+      expect(update).toHaveBeenNthCalledWith(1, ticket.id, {
+        status: 'InProgress', rowVersion: ticket.rowVersion
+      });
+      expect(update).toHaveBeenNthCalledWith(2, ticket.id, {
+        priorityId: 2, rowVersion: started.rowVersion
+      });
+      expect(getTimeline).toHaveBeenCalledTimes(3);
+      expect(element().querySelector('[data-priority="Medium"]')).not.toBeNull();
+    });
+
+    it('keeps Start Work independent of failed classification lookups', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValue(of(assignedTicket('Agent')));
+      getLookups.mockReturnValueOnce(throwError(() => new Error('Lookups unavailable')));
+      update.mockReturnValueOnce(of({
+        ...assignedTicket('Agent'), status: 'InProgress', rowVersion: freshTicket.rowVersion
+      }));
+      await render();
+      expect(element().querySelector('form')).toBeNull();
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
+      expect(update).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        status: 'InProgress', rowVersion: ticket.rowVersion
+      });
+      expect(element().querySelector('#start-work')).toBeNull();
+      expect(element().querySelector('.success-panel')?.textContent).toContain('Work started successfully.');
+    });
+
+    it('requires reload when Start Work returns the unchanged status', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValue(of(assignedTicket('Agent')));
+      update.mockReturnValue(of(assignedTicket('Agent')));
+      await render();
+      find<HTMLButtonElement>('#start-work').click();
+      harness.detectChanges();
+      expect(find('.ticket-detail-save-recovery')).toBeTruthy();
+      expect(find<HTMLButtonElement>('#start-work').disabled).toBe(true);
+      expect(getTimeline).toHaveBeenCalledOnce();
+    });
+
+    it('does not accept a late Start Work response following session change', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValueOnce(of(assignedTicket('Agent')));
+      const pending = new Subject<TicketDetailDto>();
+      update.mockReturnValue(pending);
+      await render();
+      find<HTMLButtonElement>('#start-work').click();
+      auth.signIn('Customer');
+      pending.next({ ...assignedTicket('Agent'), status: 'InProgress', rowVersion: freshTicket.rowVersion });
+      await settleSessionChange();
+      expect(element().querySelector('#start-work')).toBeNull();
+      expect(element().querySelector('.success-panel')).toBeNull();
+      expect(element().querySelector('[data-status="New"]')).not.toBeNull();
     });
   });
 

@@ -42,8 +42,7 @@ const unchanged: TicketEditValues = {
   title: ticket.title,
   description: ticket.description,
   categoryId: ticket.categoryId,
-  priorityId: ticket.priorityId,
-  status: ticket.status
+  priorityId: ticket.priorityId
 };
 
 const metadataChanges: TicketEditValues = {
@@ -54,9 +53,9 @@ const metadataChanges: TicketEditValues = {
   priorityId: 2
 };
 
-const changesWithWorkflow: TicketEditValues = {
+const changesWithWorkflow = {
   ...metadataChanges,
-  status: 'InProgress'
+  status: 'InProgress' as const
 };
 
 const invalidStatuses: (string | null | undefined)[] = [
@@ -70,12 +69,12 @@ const invalidStatuses: (string | null | undefined)[] = [
 
 describe('buildTicketUpdate', () => {
   const adminPermissions =
-    getTicketEditPermissions('Admin', 'New');
+    getTicketEditPermissions('Admin', 'New', false);
 
   describe('permitted updates', () => {
     it('includes permitted customer metadata changes', () => {
       const permissions =
-        getTicketEditPermissions('Customer', 'New');
+        getTicketEditPermissions('Customer', 'New', false);
 
       expect(
         buildTicketUpdate(ticket, metadataChanges, permissions)
@@ -95,7 +94,7 @@ describe('buildTicketUpdate', () => {
       'omits restricted content fields for %s',
       role => {
         const permissions =
-          getTicketEditPermissions(role, 'New');
+          getTicketEditPermissions(role, 'New', false);
 
         expect(
           buildTicketUpdate(
@@ -108,14 +107,13 @@ describe('buildTicketUpdate', () => {
           payload: {
             rowVersion: ticket.rowVersion,
             categoryId: 1,
-            priorityId: 2,
-            status: 'InProgress'
+            priorityId: 2
           }
         });
       }
     );
 
-    it('includes all five supported update fields for Admin', () => {
+    it('includes all four metadata fields for Admin and excludes workflow', () => {
       expect(
         buildTicketUpdate(
           ticket,
@@ -129,8 +127,7 @@ describe('buildTicketUpdate', () => {
           title: 'Updated title',
           description: 'Updated description',
           categoryId: 1,
-          priorityId: 2,
-          status: 'InProgress'
+          priorityId: 2
         }
       });
     });
@@ -159,11 +156,6 @@ describe('buildTicketUpdate', () => {
         name: 'priorityId',
         values: { priorityId: 2 },
         expected: { priorityId: 2 }
-      },
-      {
-        name: 'status',
-        values: { status: 'InProgress' },
-        expected: { status: 'InProgress' }
       }
     ];
 
@@ -186,33 +178,6 @@ describe('buildTicketUpdate', () => {
       }
     );
 
-    it.each(['Agent', 'Manager', 'Admin'] as const)(
-      'allows %s to start work on a reopened ticket',
-      role => {
-        const original: TicketDetailDto = {
-          ...ticket,
-          status: 'Reopened'
-        };
-
-        const permissions =
-          getTicketEditPermissions(role, 'Reopened');
-
-        expect(
-          buildTicketUpdate(
-            original,
-            { ...unchanged, status: 'InProgress' },
-            permissions
-          )
-        ).toStrictEqual({
-          kind: 'ready',
-          payload: {
-            rowVersion: original.rowVersion,
-            status: 'InProgress'
-          }
-        });
-      }
-    );
-
     it('allows classification changes after work has started', () => {
       const original: TicketDetailDto = {
         ...ticket,
@@ -220,11 +185,10 @@ describe('buildTicketUpdate', () => {
       };
 
       const permissions =
-        getTicketEditPermissions('Agent', 'InProgress');
+        getTicketEditPermissions('Agent', 'InProgress', false);
 
       const values: TicketEditValues = {
         ...unchanged,
-        status: 'InProgress',
         priorityId: 2
       };
 
@@ -257,12 +221,12 @@ describe('buildTicketUpdate', () => {
         };
 
         const permissions =
-          getTicketEditPermissions('Admin', status);
+          getTicketEditPermissions('Admin', status, false);
 
         expect(
           buildTicketUpdate(
             original,
-            { ...unchanged, status },
+            unchanged,
             permissions
           )
         ).toStrictEqual({
@@ -289,7 +253,7 @@ describe('buildTicketUpdate', () => {
       'ignores restricted content-only changes for %s',
       role => {
         const permissions =
-          getTicketEditPermissions(role, 'New');
+          getTicketEditPermissions(role, 'New', false);
 
         const values: TicketEditValues = {
           ...unchanged,
@@ -314,12 +278,9 @@ describe('buildTicketUpdate', () => {
       };
 
       const permissions =
-        getTicketEditPermissions('Customer', 'InProgress');
+        getTicketEditPermissions('Customer', 'InProgress', false);
 
-      const values: TicketEditValues = {
-        ...metadataChanges,
-        status: 'InProgress'
-      };
+      const values = metadataChanges;
 
       expect(
         buildTicketUpdate(original, values, permissions)
@@ -331,7 +292,7 @@ describe('buildTicketUpdate', () => {
 
     it('rejects updates from an unauthenticated caller', () => {
       const permissions =
-        getTicketEditPermissions(null, 'New');
+        getTicketEditPermissions(null, 'New', false);
 
       expect(
         buildTicketUpdate(
@@ -360,98 +321,29 @@ describe('buildTicketUpdate', () => {
       });
     });
 
-    it('rejects customer status changes', () => {
-      const permissions =
-        getTicketEditPermissions('Customer', 'New');
+    it('never turns an unexpected status field into a customer workflow mutation', () => {
+      const permissions = getTicketEditPermissions('Customer', 'New', false);
 
-      const values: TicketEditValues = {
-        ...unchanged,
-        status: 'InProgress'
-      };
-
-      expect(
-        buildTicketUpdate(ticket, values, permissions)
-      ).toStrictEqual({
-        kind: 'rejected',
-        reason: 'status-change-not-permitted'
+      expect(buildTicketUpdate(ticket, changesWithWorkflow, permissions)).toStrictEqual({
+        kind: 'ready',
+        payload: {
+          rowVersion: ticket.rowVersion,
+          title: 'Updated title',
+          description: 'Updated description',
+          categoryId: 1,
+          priorityId: 2
+        }
       });
     });
 
-    it('rejects the entire submission when a customer also changes status', () => {
-      const permissions =
-        getTicketEditPermissions('Customer', 'New');
-
-      expect(
-        buildTicketUpdate(
-          ticket,
-          changesWithWorkflow,
-          permissions
-        )
-      ).toStrictEqual({
+    it('rejects a metadata submission with only workflow permission', () => {
+      expect(buildTicketUpdate(ticket, metadataChanges, {
+        content: false, classification: false, workflow: true
+      })).toStrictEqual({
         kind: 'rejected',
-        reason: 'status-change-not-permitted'
+        reason: 'ticket-not-editable'
       });
     });
-
-    it('rejects staff status changes when workflow permission is absent', () => {
-      const original: TicketDetailDto = {
-        ...ticket,
-        status: 'InProgress'
-      };
-
-      const permissions =
-        getTicketEditPermissions('Agent', 'InProgress');
-
-      const values: TicketEditValues = {
-        ...unchanged,
-        priorityId: 2,
-        status: 'Resolved'
-      };
-
-      expect(
-        buildTicketUpdate(original, values, permissions)
-      ).toStrictEqual({
-        kind: 'rejected',
-        reason: 'status-change-not-permitted'
-      });
-    });
-
-    const invalidTransitions: [
-      currentStatus: TicketStatus,
-      targetStatus: TicketStatus
-    ][] = [
-      ['New', 'Resolved'],
-      ['New', 'Closed'],
-      ['New', 'Reopened'],
-      ['Reopened', 'New'],
-      ['Reopened', 'Resolved'],
-      ['Reopened', 'Closed']
-    ];
-
-    it.each(invalidTransitions)(
-      'rejects invalid transition from %s to %s',
-      (currentStatus, targetStatus) => {
-        const original: TicketDetailDto = {
-          ...ticket,
-          status: currentStatus
-        };
-
-        const permissions =
-          getTicketEditPermissions('Admin', currentStatus);
-
-        const values: TicketEditValues = {
-          ...metadataChanges,
-          status: targetStatus
-        };
-
-        expect(
-          buildTicketUpdate(original, values, permissions)
-        ).toStrictEqual({
-          kind: 'rejected',
-          reason: 'invalid-status-transition'
-        });
-      }
-    );
 
     // Exercise the builder's own defensive checks independently
     // of the permission calculator.
@@ -470,7 +362,7 @@ describe('buildTicketUpdate', () => {
       expect(
         buildTicketUpdate(
           original,
-          { ...metadataChanges, status: 'Closed' },
+          metadataChanges,
           allPermissions
         )
       ).toStrictEqual({
@@ -501,23 +393,10 @@ describe('buildTicketUpdate', () => {
       }
     );
 
-    it.each(invalidStatuses)(
-      'rejects an invalid requested runtime status: %s',
-      invalidStatus => {
-        const values: TicketEditValues = {
-          ...metadataChanges,
-          // @ts-expect-error: Deliberately testing invalid runtime status.
-          status: invalidStatus
-        };
-
-        expect(
-          buildTicketUpdate(ticket, values, adminPermissions)
-        ).toStrictEqual({
-          kind: 'rejected',
-          reason: 'invalid-status-transition'
-        });
-      }
-    );
+    it.each(invalidStatuses)('ignores an unexpected runtime status field: %s', status => {
+      const values = { ...unchanged, status };
+      expect(buildTicketUpdate(ticket, values, adminPermissions)).toStrictEqual({ kind: 'unchanged' });
+    });
   });
 
   describe('payload integrity', () => {
@@ -597,7 +476,7 @@ describe('buildTicketUpdate', () => {
       });
     });
 
-    it('excludes unchanged ownership while preserving a valid status update', () => {
+    it('excludes unchanged ownership and status-only changes', () => {
       const original: TicketDetailDto = {
         ...ticket,
         assignedToId: 'agent-id'
@@ -612,11 +491,7 @@ describe('buildTicketUpdate', () => {
       expect(
         buildTicketUpdate(original, values, adminPermissions)
       ).toStrictEqual({
-        kind: 'ready',
-        payload: {
-          rowVersion: original.rowVersion,
-          status: 'InProgress'
-        }
+        kind: 'unchanged'
       });
     });
 

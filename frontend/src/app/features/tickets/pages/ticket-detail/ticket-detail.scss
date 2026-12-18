@@ -1,146 +1,125 @@
-:host { display: block; }
+:host {
+  display: block;
+  min-width: 0;
+}
 
 .ticket-detail-page {
-  max-width: 900px;
-  margin: 0 auto;
-  padding: 1.5rem;
-  color: #1e293b;
+  box-sizing: border-box;
+  max-width: var(--content-max-width);
+  margin-inline: auto;
+  padding: var(--page-padding-top) var(--page-gutter) var(--page-padding-bottom);
 }
 
 .back-link {
   display: inline-block;
-  margin-bottom: 1.25rem;
-  color: #2563eb;
-  text-decoration: none;
-  font-size: 0.875rem;
-  &:hover { text-decoration: underline; }
+  margin-bottom: var(--space-4);
 }
 
 .page-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 1rem;
-  margin-bottom: 1.25rem;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+
   > div { min-width: 0; }
 }
 
+h1, h2, p { margin: 0; }
+
 h1 {
-  margin: 0 0 0.375rem;
-  font-size: 1.75rem;
-  font-weight: 600;
+  font-size: var(--font-size-page);
+  line-height: var(--line-height-heading);
   overflow-wrap: anywhere;
 }
-.ticket-number { margin: 0 0 0.375rem; color: #475569; font-size: 0.875rem; }
 
-.detail-panel, .state-panel {
-  margin-bottom: 1.25rem;
-  padding: 1.5rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
+h2 {
+  margin-bottom: var(--space-4);
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-heading);
+  font-weight: var(--font-weight-semibold);
 }
-.detail-panel h2 { margin: 0 0 1.25rem; font-size: 1.125rem; font-weight: 600; }
-.state-panel { text-align: center; }
-.state-panel p { margin: 0 0 1rem; }
+
+.ticket-number {
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-1);
+}
+
+.ticket-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.ticket-workspace, .ticket-sidebar {
+  display: grid;
+  min-width: 0;
+  gap: var(--workspace-gap);
+  align-content: start;
+}
+
+.description-block {
+  min-width: 0;
+  p { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
 
 .metadata {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
+  gap: var(--space-4);
   margin: 0;
-  > div { min-width: 0; }
-  dt { color: #64748b; font-size: 0.8rem; }
-  dd { margin: 0.375rem 0 0; overflow-wrap: anywhere; font-size: 0.9rem; }
-}
-.description-block {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid #e2e8f0;
-  h3 { margin: 0 0 0.5rem; font-size: 0.9rem; }
-  p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  dt { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+  dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
 }
 
-
-.notice {
-  padding: 1rem;
-  margin-bottom: 1.25rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #f8fafc;
-  color: #334155;
-  font-size: 0.875rem;
-  p { margin: 0.5rem 0 0.75rem; }
+.state-panel {
+  margin-top: var(--space-4);
+  text-align: center;
 }
-.error-panel { border-color: #fecaca; background: #fef2f2; color: #991b1b; }
-.conflict-panel { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
-.success-panel { border-color: #86efac; background: #f0fdf4; color: #166534; }
 
-fieldset {
+.notice, .state-panel {
+  margin-bottom: var(--space-4);
+  p { margin-block: var(--space-2); }
+}
+
+.ticket-sidebar > .notice { margin-bottom: 0; }
+.workflow-panel > button { width: 100%; }
+.workflow-panel > .field-hint { margin-top: var(--space-2); }
+.workflow-panel > h2 + .field-hint { margin-top: 0; }
+
+fieldset, .form-row {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+fieldset { border: 0; margin: 0; padding: 0; }
+
+.form-actions {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1.25rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
 }
-.form-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-  min-width: 0;
-  label { color: #334155; font-size: 0.875rem; font-weight: 600; }
+
+@media (min-width: 960px) {
+  .ticket-workspace {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto 1fr;
+    align-items: start;
+  }
+
+  .description-block { grid-area: 1 / 1; }
+  .ticket-sidebar { grid-area: 1 / 2 / span 2; }
+  .ticket-activity { grid-area: 2 / 1; min-width: 0; }
 }
-.form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-input, textarea, select {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 0.75rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #fff;
-  color: #1e293b;
-  font: inherit;
-  font-size: 0.875rem;
-  &:focus { border-color: #2563eb; outline: 2px solid #bfdbfe; }
-  &[aria-invalid='true'] { border-color: #dc2626; }
-  &:disabled { background: #f1f5f9; cursor: not-allowed; }
-}
-textarea { min-height: 120px; resize: vertical; }
-.field-error, .field-hint { margin: 0; font-size: 0.8rem; }
-.field-error { color: #b91c1c; }
-.field-hint { color: #475569; }
-.form-actions { display: flex; justify-content: flex-end; padding-top: 1.25rem; border-top: 1px solid #e2e8f0; }
-.primary-button, .secondary-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.625rem 1rem;
-  border-radius: 6px;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  &:disabled { opacity: 0.65; cursor: not-allowed; }
-}
-.primary-button {
-  border: 1px solid #2563eb;
-  background: #2563eb;
-  color: #fff;
-  &:hover:not(:disabled) { background: #1d4ed8; }
-}
-.secondary-button {
-  border: 1px solid #cbd5e1;
-  background: #fff;
-  color: #334155;
-  &:hover:not(:disabled) { background: #f1f5f9; }
-}
-a:focus-visible, button:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+
 @media (max-width: 600px) {
-  .ticket-detail-page, .detail-panel { padding: 1rem; }
-  .metadata, .form-row { grid-template-columns: 1fr; }
-  h1 { font-size: 1.5rem; }
+  h1 { font-size: var(--font-size-section); }
+  .metadata { grid-template-columns: 1fr; }
 }

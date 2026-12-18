@@ -397,9 +397,79 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
 
         await AssertRejectedUnchangedAsync(customer, updated, new { title = "   " }, HttpStatusCode.BadRequest);
 
+        updated = await AssignTicketForWorkAsync(updated, Agent);
         var opened = await UpdateTicketAsync(agent, updated, new { status = "InProgress" });
         Assert.Equal(TicketStatus.InProgress, opened.Status);
         await AssertRejectedUnchangedAsync(customer, opened, new { title = "Too late" }, HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task Start_work_requires_current_assignment_after_handover()
+    {
+        using var customer = await _fixture.LoginAsync(Customer);
+        using var agent = await _fixture.LoginAsync(Agent);
+        using var manager = await _fixture.LoginAsync(Manager);
+        using var admin = await _fixture.LoginAsync(Admin);
+
+        var original = await CreateTicketAsync(customer);
+        var startWork = new { status = "InProgress" };
+
+        const string expectedOwnershipDenial =
+            "Only the assigned staff member can start work on this ticket.";
+
+        var historyBefore = await ReadHistoryIdsAsync(original.Id);
+
+        foreach (var staff in new[] { agent, manager, admin })
+        {
+            await AssertRejectedUnchangedAsync(
+                staff, original, startWork, HttpStatusCode.Forbidden,
+                expectedOwnershipDenial);
+        }
+
+        var historyAfterDenials = await ReadHistoryIdsAsync(original.Id);
+        Assert.Equal(historyBefore.AuditIds, historyAfterDenials.AuditIds);
+        Assert.Equal(historyBefore.HandoverIds, historyAfterDenials.HandoverIds);
+
+        var initial = await HandoverTicketAsync(
+            manager, original, _fixture.UserId(Agent));
+
+        Assert.Equal(TicketStatus.New, initial.Ticket.Status);
+        Assert.Equal(0, initial.Ticket.HandoverCount);
+
+        await AssertRejectedUnchangedAsync(
+            manager, initial.Ticket, startWork, HttpStatusCode.Forbidden,
+            expectedOwnershipDenial);
+
+        var transfer = await HandoverTicketAsync(
+            agent, initial.Ticket, _fixture.UserId(Manager));
+
+        using var staleStart = await agent.PatchAsJsonAsync(
+            $"{Tickets}/{original.Id}",
+            WithRowVersion(startWork, initial.Ticket.RowVersion));
+
+        Assert.Equal(HttpStatusCode.Conflict, staleStart.StatusCode);
+
+        await AssertRejectedUnchangedAsync(
+            agent, transfer.Ticket, startWork, HttpStatusCode.Forbidden,
+            expectedOwnershipDenial);
+
+        var started = await UpdateTicketAsync(
+            manager, transfer.Ticket, startWork);
+
+        Assert.Equal(TicketStatus.InProgress, started.Status);
+        Assert.Equal(_fixture.UserId(Manager), started.AssignedToId);
+        Assert.Equal(1, started.HandoverCount);
+
+        var audit = await ReadAuditSnapshotAsync(original.Id);
+
+        Assert.Equal(4, audit.Length);
+
+        var statusEvent = Assert.Single(audit,
+            e => e.EventType == TicketAuditEventType.StatusChanged);
+
+        Assert.Equal(AppRoles.Manager, statusEvent.ActorRole);
+        Assert.Equal("New", statusEvent.OldValue);
+        Assert.Equal("InProgress", statusEvent.NewValue);
     }
 
     [Theory]
@@ -448,6 +518,8 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
             new { priorityId = int.MaxValue },
             HttpStatusCode.BadRequest);
 
+        ticket = await AssignTicketForWorkAsync(ticket, key);
+
         // Act: permitted update.
         var updated = await UpdateTicketAsync(
             staff,
@@ -484,6 +556,7 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
         var ticket = await CreateTicketAsync(customer);
 
         Assert.Null(ticket.AssignedToId);
+        ticket = await AssignTicketForWorkAsync(ticket, Admin);
 
         // Act
         var updated = await UpdateTicketAsync(
@@ -537,13 +610,14 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
             .Where(e => e.TicketId == ticket.Id)
             .ToListAsync();
 
-        Assert.Equal(6, auditEvents.Count);
+        Assert.Equal(7, auditEvents.Count);
 
         Assert.Single(auditEvents, e =>
             e.EventType == TicketAuditEventType.TicketCreated);
 
         var changes = auditEvents
-            .Where(e => e.EventType != TicketAuditEventType.TicketCreated)
+            .Where(e => e.EventType is TicketAuditEventType.MetadataChanged
+                or TicketAuditEventType.StatusChanged)
             .ToArray();
 
         Assert.Equal(5, changes.Length);
@@ -600,6 +674,8 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
 
         var ticket = await CreateTicketAsync(customer);
 
+        ticket = await AssignTicketForWorkAsync(ticket, key);
+
         var workingTicket = await UpdateTicketAsync(
             staff,
             ticket,
@@ -639,7 +715,8 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
     public async Task Customer_save_conflicts_when_agent_opens_ticket_after_authorization()
     {
         using var client = await _fixture.LoginAsync(Customer);
-        var ticket = await CreateTicketAsync(client);
+        var ticket = await AssignTicketForWorkAsync(
+            await CreateTicketAsync(client), Agent);
         await using var agentDb = _fixture.CreateDbContext();
         var beforeVersion = await agentDb.Tickets.AsNoTracking()
             .Where(t => t.Id == ticket.Id).Select(t => t.RowVersion).SingleAsync();
@@ -691,7 +768,7 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
     .Where(e => e.TicketId == ticket.Id)
     .ToListAsync();
 
-        Assert.Equal(2, auditEvents.Count);
+        Assert.Equal(3, auditEvents.Count);
 
         var creationEvent = Assert.Single(auditEvents, e =>
                 e.EventType == TicketAuditEventType.TicketCreated);
@@ -853,6 +930,7 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
             ticket,
             new { status = "Pending" },
             HttpStatusCode.BadRequest);
+        ticket = await AssignTicketForWorkAsync(ticket, Agent);
         var updated = await UpdateTicketAsync(agent, ticket, new { status = "InProgress" });
         Assert.Equal(TicketStatus.InProgress, updated.Status);
     }
@@ -1055,24 +1133,24 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
 
         var original = await CreateTicketAsync(customer);
 
+        var initial = await HandoverTicketAsync(
+            manager,
+            original,
+            _fixture.UserId(Agent),
+            assignmentReason);
+
         var working = await UpdateTicketAsync(
             agent,
-            original,
+            initial.Ticket,
             new
             {
                 priorityId = 4,
                 status = "InProgress"
             });
 
-        var initial = await HandoverTicketAsync(
-            manager,
-            working,
-            _fixture.UserId(Agent),
-            assignmentReason);
-
         var transfer = await HandoverTicketAsync(
             agent,
-            initial.Ticket,
+            working,
             _fixture.UserId(Manager),
             transferReason);
 
@@ -1460,6 +1538,7 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
         // Arrange
         using var customer = await _fixture.LoginAsync(Customer);
         using var manager = await _fixture.LoginAsync(Manager);
+        using var agent = await _fixture.LoginAsync(Agent);
 
         var original = await CreateTicketAsync(customer);
 
@@ -1501,7 +1580,7 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
             else
             {
                 winningTicket = await UpdateTicketAsync(
-                    manager,
+                    agent,
                     before,
                     new { status = "InProgress" });
             }
@@ -1545,6 +1624,7 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
 
             var request = new UpdateTicketRequestDto(
                 PriorityId: 4,
+                Status: TicketStatus.InProgress,
                 RowVersion: before.RowVersion);
 
             var result = await service.UpdateAsync(
@@ -1594,8 +1674,12 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
             auditAfter,
             e => !historyBefore.AuditIds.Contains(e.Id));
 
-        Assert.Equal("Test manager", winningAudit.ActorName);
-        Assert.Equal(AppRoles.Manager, winningAudit.ActorRole);
+        Assert.Equal(
+            winningCommandIsHandover ? "Test manager" : "Test agent",
+            winningAudit.ActorName);
+        Assert.Equal(
+            winningCommandIsHandover ? AppRoles.Manager : AppRoles.Agent,
+            winningAudit.ActorRole);
 
         Assert.DoesNotContain(
             auditAfter,
@@ -1899,7 +1983,8 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
         // Arrange
         using var customer = await _fixture.LoginAsync(Customer);
 
-        var before = await CreateTicketAsync(customer);
+        var before = await AssignTicketForWorkAsync(
+            await CreateTicketAsync(customer), Agent);
 
         await using var context = _fixture.CreateDbContext();
 
@@ -2003,11 +2088,12 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
         // Verify the corresponding audit history.
         var auditEvents = await ReadAuditSnapshotAsync(before.Id);
 
-        Assert.Equal(2, auditEvents.Length);
+        Assert.Equal(3, auditEvents.Length);
 
         var auditEvent = Assert.Single(
             auditEvents,
-            e => e.EventType != TicketAuditEventType.TicketCreated);
+            e => e.EventType is TicketAuditEventType.StatusChanged
+                or TicketAuditEventType.MetadataChanged);
 
         var expectedEventType = startWork
             ? TicketAuditEventType.StatusChanged
@@ -2241,6 +2327,16 @@ public sealed partial class TicketApiTests : IClassFixture<TicketTestFixture>
         Assert.Equal(8, Convert.FromBase64String(updated.RowVersion).Length);
         Assert.NotEqual(before.RowVersion, updated.RowVersion);
         return updated;
+    }
+
+    private async Task<TicketDetailDto> AssignTicketForWorkAsync(
+        TicketDetailDto ticket, string assigneeKey)
+    {
+        using var manager = await _fixture.LoginAsync(Manager);
+        var assignment = await HandoverTicketAsync(
+            manager, ticket, _fixture.UserId(assigneeKey),
+            "Initial assignment for workflow test");
+        return assignment.Ticket;
     }
 
     private async Task<TicketHandoverDto> HandoverTicketAsync(

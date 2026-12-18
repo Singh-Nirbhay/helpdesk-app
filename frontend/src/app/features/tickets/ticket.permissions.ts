@@ -67,7 +67,8 @@ export function canTransitionViaPatch(
 
 export function getTicketEditPermissions(
   role: AppRole | null,
-  status: TicketStatus
+  status: TicketStatus,
+  isAssignedToCaller: boolean
 ): TicketEditPermissions {
   const isKnownStatus = TICKET_STATUSES.includes(status);
 
@@ -97,13 +98,14 @@ export function getTicketEditPermissions(
 
     workflow:
       isStaff &&
+      isAssignedToCaller &&
       canTransitionViaPatch(status, 'InProgress')
   };
 }
 
 export function getTicketEditPermissionsForSession(
   session: AuthenticatedSessionContext | null,
-  ticket: Pick<TicketDetailDto, 'createdById' | 'status'>
+  ticket: Pick<TicketDetailDto, 'createdById' | 'assignedToId' | 'status'>
 ): TicketEditPermissions {
   if (
     !session ||
@@ -117,7 +119,11 @@ export function getTicketEditPermissionsForSession(
     };
   }
 
-  return getTicketEditPermissions(session.role, ticket.status);
+  return getTicketEditPermissions(
+    session.role,
+    ticket.status,
+    ticket.assignedToId === session.userId
+  );
 }
 
 export function canHandoverTicket(

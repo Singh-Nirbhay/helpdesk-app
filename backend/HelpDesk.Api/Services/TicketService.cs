@@ -190,6 +190,15 @@ public sealed class TicketService : ITicketService
                 return TicketResult<TicketDetailDto>.Conflict(
                     rejectionReason);
             }
+
+            if (!string.Equals(
+                    ticket.AssignedToId,
+                    caller.UserId,
+                    StringComparison.Ordinal))
+            {
+                return TicketResult<TicketDetailDto>.Forbidden(
+                    "Only the assigned staff member can start work on this ticket.");
+            }
         }
 
         return await SaveTicketUpdateAsync(

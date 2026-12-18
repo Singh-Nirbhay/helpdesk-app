@@ -215,7 +215,7 @@ describe('getTicketEditPermissions', () => {
         workflow
       };
 
-      const result = getTicketEditPermissions(role, status);
+      const result = getTicketEditPermissions(role, status, true);
 
       expect(result).toEqual(expected);
     }
@@ -226,7 +226,7 @@ describe('getTicketEditPermissions', () => {
     invalidRole => {
       for (const status of knownStatuses) {
         // @ts-expect-error: Deliberately testing invalid runtime role.
-        expect(getTicketEditPermissions(invalidRole, status))
+        expect(getTicketEditPermissions(invalidRole, status, true))
           .toEqual(deniedPermissions);
       }
     }
@@ -237,7 +237,7 @@ describe('getTicketEditPermissions', () => {
     invalidStatus => {
       for (const role of knownRoles) {
         // @ts-expect-error: Deliberately testing invalid runtime status.
-        expect(getTicketEditPermissions(role, invalidStatus))
+        expect(getTicketEditPermissions(role, invalidStatus, true))
           .toEqual(deniedPermissions);
       }
     }
@@ -337,6 +337,7 @@ describe('getTicketEditPermissionsForSession', () => {
 
   const newTicket = {
     createdById: viewerId,
+    assignedToId: viewerId,
     status: 'New'
   } as const;
 
@@ -409,11 +410,13 @@ describe('getTicketEditPermissionsForSession', () => {
 
       const ownedTicket = {
         createdById: viewerId,
+        assignedToId: viewerId,
         status
       };
 
       const anotherUsersTicket = {
         createdById: otherUserId,
+        assignedToId: viewerId,
         status
       };
 
@@ -424,6 +427,27 @@ describe('getTicketEditPermissionsForSession', () => {
       expect(
         getTicketEditPermissionsForSession(session, anotherUsersTicket)
       ).toEqual(otherTicket);
+    }
+  );
+
+  it.each(['Agent', 'Manager', 'Admin'] as const)(
+    'requires assignment to %s before starting New or Reopened work',
+    role => {
+      const session = { userId: viewerId, role };
+
+      for (const status of ['New', 'Reopened'] as const) {
+        const ticket = { createdById: otherUserId, status };
+
+        for (const assignedToId of [null, otherUserId]) {
+          const permissions = getTicketEditPermissionsForSession(
+            session, { ...ticket, assignedToId });
+          expect(permissions.workflow).toBe(false);
+          expect(permissions.classification).toBe(true);
+        }
+
+        expect(getTicketEditPermissionsForSession(
+          session, { ...ticket, assignedToId: viewerId }).workflow).toBe(true);
+      }
     }
   );
 

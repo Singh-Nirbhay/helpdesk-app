@@ -75,7 +75,8 @@ public sealed class TestDbContextFactory : IDisposable
         int priorityId = DefaultPriorityId,
         DateTimeOffset? createdAt = null,
         string title = "Test ticket",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? assignedToId = null)
     {
         await using var context = CreateContext();
 
@@ -93,7 +94,7 @@ public sealed class TestDbContextFactory : IDisposable
             PriorityId = priorityId,
             Status = status,
             CreatedById = createdById,
-            AssignedToId = null,
+            AssignedToId = assignedToId,
             CreatedAt = timestamp,
             UpdatedAt = timestamp
         };

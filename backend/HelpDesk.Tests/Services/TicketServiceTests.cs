@@ -431,74 +431,48 @@ public sealed class TicketServiceTests
     }
 
     [Theory]
-    [InlineData(AgentId, AppRoles.Agent, false)]
-    [InlineData(AgentId, AppRoles.Agent, true)]
-    [InlineData(ManagerId, AppRoles.Manager, false)]
-    [InlineData(ManagerId, AppRoles.Manager, true)]
-    public async Task Update_support_staff_can_change_status_without_changing_assignment(
-    string userId,
-    string role,
-    bool hasAssignee)
+    [InlineData(AgentId, AppRoles.Agent, null)]
+    [InlineData(AgentId, AppRoles.Agent, ManagerId)]
+    [InlineData(ManagerId, AppRoles.Manager, null)]
+    [InlineData(ManagerId, AppRoles.Manager, AgentId)]
+    [InlineData(AdminId, AppRoles.Admin, null)]
+    [InlineData(AdminId, AppRoles.Admin, AgentId)]
+    public async Task Update_start_work_requires_current_assignment(
+        string userId,
+        string role,
+        string? assignedToId)
     {
-        // Arrange
         using var factory = new TestDbContextFactory();
 
-        var ticket = await factory.SeedTicketAsync();
-
-        if (hasAssignee)
-        {
-            await using var setup = factory.CreateContext();
-
-            ticket = await setup.Tickets
-                .SingleAsync(t => t.Id == ticket.Id);
-
-            ticket.AssignedToId = AgentId;
-
-            await setup.SaveChangesAsync(Ct);
-        }
+        var ticket = await factory.SeedTicketAsync(
+            assignedToId: assignedToId);
 
         await using var context = factory.CreateContext();
+        var service = CreateService(context, UnusedGenerator());
 
-        var service = CreateService(
-            context,
-            UnusedGenerator());
-
+        // A rejected workflow command must not partially apply metadata.
         var request = new UpdateTicketRequestDto(
+            PriorityId: AlternatePriorityId,
             Status: TicketStatus.InProgress,
             RowVersion: VersionOf(ticket));
 
-        // Act
         var result = await service.UpdateAsync(
-            ticket.Id,
-            request,
-            new TicketCaller(userId, role),
-            Ct);
+            ticket.Id, request, new TicketCaller(userId, role), Ct);
 
-        // Assert
-        Assert.Equal(TicketResultStatus.Success, result.Status);
+        Assert.Equal(TicketResultStatus.Forbidden, result.Status);
+        Assert.Null(result.Value);
+        Assert.Equal(
+            "Only the assigned staff member can start work on this ticket.",
+            result.Error);
+        Assert.False(context.ChangeTracker.HasChanges());
 
-        var detail = Assert.IsType<TicketDetailDto>(
-            result.Value);
+        await AssertUnchangedAsync(factory, ticket);
 
         await using var verification = factory.CreateContext();
-
-        var saved = await verification.Tickets
-            .SingleAsync(t => t.Id == ticket.Id);
-
-        Assert.Equal(TicketStatus.InProgress, saved.Status);
-        Assert.Equal(saved.Status, detail.Status);
-
-        Assert.Equal(ticket.AssignedToId, saved.AssignedToId);
-        Assert.Equal(ticket.AssignedToId, detail.AssignedToId);
-
-        Assert.Equal(ticket.HandoverCount, saved.HandoverCount);
-        Assert.Equal(ticket.HandoverCount, detail.HandoverCount);
-
-        Assert.Equal(ticket.Title, saved.Title);
-        Assert.Equal(ticket.Description, saved.Description);
-
-        Assert.NotEqual(VersionOf(ticket), VersionOf(saved));
-        Assert.Equal(VersionOf(saved), detail.RowVersion);
+        Assert.False(await verification.TicketAuditEvents
+            .AnyAsync(e => e.TicketId == ticket.Id, Ct));
+        Assert.False(await verification.TicketHandovers
+            .AnyAsync(h => h.TicketId == ticket.Id, Ct));
     }
 
     [Theory]
@@ -893,7 +867,9 @@ public sealed class TicketServiceTests
     }
 
     [Theory]
+    [InlineData(AgentId, AppRoles.Agent, TicketStatus.New)]
     [InlineData(AgentId, AppRoles.Agent, TicketStatus.Reopened)]
+    [InlineData(ManagerId, AppRoles.Manager, TicketStatus.New)]
     [InlineData(ManagerId, AppRoles.Manager, TicketStatus.Reopened)]
     [InlineData(AdminId, AppRoles.Admin, TicketStatus.New)]
     [InlineData(AdminId, AppRoles.Admin, TicketStatus.Reopened)]
@@ -906,7 +882,8 @@ public sealed class TicketServiceTests
         using var factory = new TestDbContextFactory();
 
         var ticket = await factory.SeedTicketAsync(
-            status: currentStatus);
+            status: currentStatus,
+            assignedToId: userId);
 
         await using var context = factory.CreateContext();
 
@@ -942,7 +919,9 @@ public sealed class TicketServiceTests
         Assert.Equal(ticket.Title, saved.Title);
         Assert.Equal(ticket.Description, saved.Description);
         Assert.Equal(ticket.AssignedToId, saved.AssignedToId);
+        Assert.Equal(ticket.AssignedToId, detail.AssignedToId);
         Assert.Equal(ticket.HandoverCount, saved.HandoverCount);
+        Assert.Equal(ticket.HandoverCount, detail.HandoverCount);
         Assert.Equal(ticket.ClosureType, saved.ClosureType);
 
         Assert.Equal(FixedTime, saved.UpdatedAt);
@@ -1020,7 +999,8 @@ public sealed class TicketServiceTests
         using var factory = new TestDbContextFactory();
 
         var ticket = await factory.SeedTicketAsync(
-            createdAt: FixedTime.AddMinutes(-10));
+            createdAt: FixedTime.AddMinutes(-10),
+            assignedToId: AdminId);
 
         const int newCategoryId = 2001;
 
