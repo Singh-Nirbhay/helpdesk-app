@@ -38,7 +38,7 @@
       <h1 id="page-title">{{ view.ticket.title }}</h1>
     </div>
     <button type="button" class="secondary-button" (click)="reload()"
-            [disabled]="save.kind === 'saving'">
+            [disabled]="save.kind === 'saving' || handoverOpen()">
       Refresh Ticket
     </button>
   </header>
@@ -88,6 +88,9 @@
        [appRevealNotice]="save">
     {{ save.message }}
   </div>
+  } @else if (save.kind === 'transferred') {
+  <div class="notice success-panel" role="status" [appRevealNotice]="save"
+       noticeRevealPriority="status">{{ save.message }}</div>
   } @else if (save.kind === 'saved') {
   <div class="notice success-panel"
        role="status"
@@ -134,13 +137,38 @@
     </div>
   </section>
 
+  @if (handoverSession(); as session) {
+    @if (handoverOpen()) {
+      <app-ticket-handover
+        [ticket]="view.ticket"
+        [session]="session"
+        [locked]="isSaveLocked()"
+        [pending]="save.kind === 'transferring'"
+        [failure]="save.kind === 'handover-error' ? save.message : null"
+        (cancelled)="cancelHandover()"
+        (submitted)="submitHandover($event)" />
+    } @else {
+      <div class="detail-panel">
+        <button type="button" id="open-handover" class="secondary-button"
+                [disabled]="isSaveLocked() || hasDraft(view.ticket)"
+                [attr.aria-describedby]="hasDraft(view.ticket) ? 'handover-draft' : null"
+                (click)="openHandover()">
+          {{ view.ticket.assignedToId === null ? 'Assign ticket' : 'Hand over ticket' }}
+        </button>
+        @if (hasDraft(view.ticket)) {
+          <p id="handover-draft">Save or undo your ticket edits before changing ownership.</p>
+        }
+      </div>
+    }
+  }
+
   @if (view.permissions.classification) {
   @if (view.lookups; as lookups) {
   <section class="detail-panel" aria-labelledby="edit-title">
     <h2 id="edit-title">Update Ticket</h2>
     <form [formGroup]="form" (ngSubmit)="submit()"
           [attr.aria-busy]="save.kind === 'saving'" novalidate>
-      <fieldset [disabled]="isSaveLocked()">
+      <fieldset [disabled]="isSaveLocked() || handoverOpen()">
         @if (view.permissions.content) {
         <div class="form-field">
           <label for="edit-title-input">Title *</label>
@@ -252,7 +280,7 @@
 
         <div class="form-actions">
           <button type="submit" class="primary-button"
-                  [disabled]="isSaveLocked()">
+                  [disabled]="isSaveLocked() || handoverOpen()">
             {{ save.kind === 'saving' ? 'Saving...' : 'Save Changes' }}
           </button>
         </div>
@@ -263,12 +291,12 @@
   @if (view.optionsError; as message) {
   <div class="notice error-panel" role="alert" [appRevealNotice]="view">
     <p>{{ message }}</p>
-    <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+    <button type="button" class="secondary-button" [disabled]="handoverOpen()" (click)="reload()">Reload Ticket</button>
   </div>
   } @else {
   <div class="notice ticket-detail-options-recovery" [appRevealNotice]="view">
     <p role="status">Ticket edit options are not currently loaded.</p>
-    <button type="button" class="secondary-button" (click)="reload()">Reload Ticket</button>
+    <button type="button" class="secondary-button" [disabled]="handoverOpen()" (click)="reload()">Reload Ticket</button>
   </div>
   }
   }

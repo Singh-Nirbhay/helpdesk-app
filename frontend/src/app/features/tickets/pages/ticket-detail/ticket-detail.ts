@@ -34,15 +34,19 @@ import { AuthService } from '../../../../core/services/auth.service';
 import type { AuthenticatedSessionContext } from '../../../../core/models/auth.models';
 import { isGlobalHttpError, parseApiError } from '../../../../core/utils/api-error.utils';
 import { resolveFormError } from '../../../../core/utils/form-validation.utils';
+import { TicketHandover } from './ticket-handover';
 import { TicketService } from '../../services/ticket.service';
 import {
   TICKET_STATUSES,
+  type HandoverTicketRequestDto,
+  type TicketHandoverDto,
   type LookupsResponseDto,
   type TicketDetailDto,
   type TicketStatus,
   type UpdateTicketRequestDto
 } from '../../models/ticket.models';
 import {
+  canHandoverTicket,
   canViewTicket,
   getTicketEditPermissionsForSession,
   type TicketEditPermissions
@@ -86,6 +90,9 @@ type SaveState =
   | { kind: 'idle' }
   | { kind: 'saving' }
   | { kind: 'saved' }
+  | { kind: 'transferring' }
+  | { kind: 'transferred'; message: string }
+  | { kind: 'handover-error'; message: string }
   | { kind: 'unchanged' }
   | { kind: 'conflict'; message: string }
   | { kind: 'uncertain'; message: string | null }
@@ -112,7 +119,8 @@ const UPDATE_REJECTION_MESSAGES: Readonly<
    RouterLink,
    DatePipe,
    ReactiveFormsModule,
-   RevealNoticeDirective
+   RevealNoticeDirective,
+   TicketHandover
  ],
   templateUrl: './ticket-detail.html',
   styleUrl: './ticket-detail.scss',
@@ -143,9 +151,16 @@ export class TicketDetail {
     return isCurrentContext ? view : SESSION_UNAVAILABLE;
   });
   protected readonly saveState = signal<SaveState>({ kind: 'idle' });
+  protected readonly handoverOpen = signal(false);
+  protected readonly handoverSession = computed(() => {
+    const { session, view } = this.loadedState();
+    return session && view.kind === 'ready' && this.state() === view &&
+      canHandoverTicket(session, view.ticket) ? session : null;
+  });
   protected readonly isSaveLocked = computed(() => {
     const kind = this.saveState().kind;
-    return kind === 'saving' || kind === 'conflict' || kind === 'uncertain';
+    return kind === 'saving' || kind === 'transferring' ||
+      kind === 'conflict' || kind === 'uncertain';
   });
 
   protected readonly form = new FormGroup({
@@ -193,11 +208,112 @@ export class TicketDetail {
   }
 
   protected reload(): void {
-    if (this.saveState().kind !== 'saving') {
+    if (this.saveState().kind !== 'saving' && this.saveState().kind !== 'transferring') {
       this.reloadRequests.next();
     }
   }
 
+
+  protected hasDraft(ticket: TicketDetailDto): boolean {
+    const values = this.form.getRawValue();
+    return values.title !== ticket.title || values.description !== ticket.description ||
+      values.categoryId !== ticket.categoryId || values.priorityId !== ticket.priorityId ||
+      values.status !== ticket.status;
+  }
+
+  protected openHandover(): void {
+    const { session, view } = this.loadedState();
+    if (!session || view.kind !== 'ready' || this.handoverOpen() ||
+        !this.isCurrentView(view, session) || !canHandoverTicket(session, view.ticket) ||
+        this.isSaveLocked() || this.hasDraft(view.ticket)) return;
+
+    this.saveState.set({ kind: 'idle' });
+    this.handoverOpen.set(true);
+  }
+
+  protected cancelHandover(): void {
+    if (this.isSaveLocked()) return;
+    this.handoverOpen.set(false);
+    this.saveState.set({ kind: 'idle' });
+  }
+
+  protected submitHandover(
+    input: Pick<HandoverTicketRequestDto, 'toUserId' | 'reason'>
+  ): void {
+    const { session, view } = this.loadedState();
+    if (!session || view.kind !== 'ready' || !this.handoverOpen() ||
+        !this.isCurrentView(view, session) || !canHandoverTicket(session, view.ticket) ||
+        this.isSaveLocked() || this.hasDraft(view.ticket)) return;
+
+    const payload: HandoverTicketRequestDto = {
+      toUserId: input.toUserId,
+      reason: input.reason,
+      rowVersion: view.ticket.rowVersion
+    };
+
+    this.saveState.set({ kind: 'transferring' });
+    this.ticketService.handover(view.ticket.id, payload).pipe(
+      first(),
+      takeUntil(this.cancelSave),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: response => {
+        if (!this.isCurrentView(view, session)) return;
+
+        if (!this.acceptsHandover(response, view.ticket, session, payload)) {
+          this.saveState.set({
+            kind: 'uncertain',
+            message: 'The server returned an unexpected handover response.'
+          });
+          return;
+        }
+
+        this.handoverOpen.set(false);
+        this.acceptTicket(view, session, response.ticket);
+        this.saveState.set({
+          kind: 'transferred',
+          message: 'Ticket assigned to ' + response.ticket.assignedToName + '.'
+        });
+      },
+      error: (error: unknown) => {
+        if (this.isCurrentView(view, session)) {
+          this.saveState.set(this.getHandoverError(error));
+        }
+      }
+    });
+  }
+
+  private acceptsHandover(
+    response: TicketHandoverDto,
+    original: TicketDetailDto,
+    session: AuthenticatedSessionContext,
+    payload: HandoverTicketRequestDto
+  ): boolean {
+    const ticket = response?.ticket;
+    return this.hasUsableTicketSnapshot(ticket, original.id) &&
+      ticket.createdById === original.createdById &&
+      canViewTicket(session, ticket.createdById) &&
+      response.performedByUserId === session.userId &&
+      response.fromUserId === original.assignedToId &&
+      response.toUserId === payload.toUserId &&
+      ticket.assignedToId === payload.toUserId &&
+      typeof ticket.assignedToName === 'string' && ticket.assignedToName.trim().length > 0 &&
+      ticket.rowVersion !== original.rowVersion;
+  }
+
+  private getHandoverError(error: unknown): SaveState {
+    const { status, message } = parseApiError(error);
+    if (isGlobalHttpError(error) || this.isUncertainOutcome(status)) {
+      return { kind: 'uncertain', message: 'The handover could not be confirmed.' };
+    }
+    if (status === 409 || status === 403 || status === 404 || status === 401) {
+      return {
+        kind: 'conflict',
+        message: 'The assignment or your access may have changed. Reload to check the ticket. Reloading discards the handover draft.'
+      };
+    }
+    return { kind: 'handover-error', message };
+  }
 
   protected submit(): void {
     const { view, session } = this.loadedState();
@@ -244,7 +360,7 @@ export class TicketDetail {
   }
 
   private canSubmit(view: ReadyState, session: AuthenticatedSessionContext): boolean {
-    return view.permissions.classification &&
+    return !this.handoverOpen() && view.permissions.classification &&
       view.lookups !== null &&
       this.isCurrentView(view, session) &&
       !this.isSaveLocked();
@@ -253,6 +369,7 @@ export class TicketDetail {
   private beginLoad(session: AuthenticatedSessionContext | null): void {
     // A reused component must not apply a previous ticket's save response.
     this.cancelSave.next();
+    this.handoverOpen.set(false);
     this.loadedState.set({ session, view: { kind: 'loading' } });
     this.saveState.set({ kind: 'idle' });
     this.clearForm();
@@ -411,6 +528,21 @@ export class TicketDetail {
     });
   }
 
+  private acceptTicket(
+    view: ReadyState,
+    session: AuthenticatedSessionContext,
+    ticket: TicketDetailDto
+  ): void {
+    this.applyView({
+      session,
+      view: {
+        ...view,
+        ticket,
+        permissions: getTicketEditPermissionsForSession(session, ticket)
+      }
+    });
+  }
+
   private saveTicket(
     view: ReadyState,
     session: AuthenticatedSessionContext,
@@ -441,14 +573,7 @@ export class TicketDetail {
           return;
         }
 
-        this.applyView({
-          session,
-          view: {
-            ...view,
-            ticket,
-            permissions: getTicketEditPermissionsForSession(session, ticket)
-          }
-        });
+        this.acceptTicket(view, session, ticket);
         this.saveState.set({ kind: 'saved' });
       },
       error: (error: unknown) => {

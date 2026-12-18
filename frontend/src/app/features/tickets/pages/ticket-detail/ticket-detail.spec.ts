@@ -14,6 +14,7 @@ import { AuthService } from '../../../../core/services/auth.service';
 import { TicketService } from '../../services/ticket.service';
 import type {
   AssigneeLookupItemDto,
+  TicketHandoverDto,
   LookupsResponseDto,
   TicketDetailDto,
   UpdateTicketRequestDto
@@ -81,6 +82,7 @@ describe('TicketDetail', () => {
   const getById = vi.fn<(id: number) => Observable<TicketDetailDto>>();
   const getLookups = vi.fn<() => Observable<LookupsResponseDto>>();
   const getAssignees = vi.fn<() => Observable<AssigneeLookupItemDto[]>>();
+  const handover = vi.fn<TicketService['handover']>();
   const update = vi.fn<(id: number, payload: UpdateTicketRequestDto) => Observable<TicketDetailDto>>();
 
   const ticket: TicketDetailDto = {
@@ -109,6 +111,7 @@ describe('TicketDetail', () => {
     getById.mockReset();
     getLookups.mockReset();
     getAssignees.mockReset();
+    handover.mockReset();
     update.mockReset();
     getById.mockReturnValue(of(ticket));
     getLookups.mockReturnValue(of(lookups));
@@ -119,7 +122,7 @@ describe('TicketDetail', () => {
       providers: [
         provideRouter([{ path: 'tickets/:id', component: TicketDetail }]),
         { provide: AuthService, useValue: auth },
-        { provide: TicketService, useValue: { getById, getLookups, getAssignees, update } }
+        { provide: TicketService, useValue: { getById, getLookups, getAssignees, update, handover } }
       ]
     });
   });
@@ -182,6 +185,177 @@ function editControl(name: string): AbstractControl {
     find<HTMLButtonElement>('.conflict-panel button').click();
     harness.detectChanges();
   }
+
+  describe('ticket handover', () => {
+    const assigned: TicketDetailDto = {
+      ...ticket, assignedToId: 'agent-id', assignedToName: 'Demo Agent',
+      rowVersion: freshTicket.rowVersion
+    };
+    const response: TicketHandoverDto = {
+      id: 7, fromUserId: null, fromUserName: null,
+      toUserId: 'agent-id', toUserName: 'Demo Agent',
+      performedByUserId: 'manager-id', performedByUserName: 'Demo Manager',
+      occurredAt: '2026-12-18T08:30:00Z', reason: 'VPN specialist', ticket: assigned
+    };
+
+    beforeEach(() => {
+      auth.signIn('Manager');
+      handover.mockReturnValue(of(response));
+    });
+
+    function openPanel(): void {
+      find<HTMLButtonElement>('#open-handover').click();
+      harness.detectChanges();
+    }
+
+    function fillPanel(reason = '  VPN specialist  ', name = 'Demo Agent'): void {
+      selectOption('#handover-recipient', name);
+      const input = find<HTMLTextAreaElement>('#handover-reason');
+      input.value = reason;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      harness.detectChanges();
+    }
+
+    function send(): void {
+      find<HTMLFormElement>('app-ticket-handover form')
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      harness.detectChanges();
+    }
+
+    it('assigns on demand and uses the returned version on the next edit', async () => {
+      await render();
+      expect(getAssignees).not.toHaveBeenCalled();
+      openPanel();
+      fillPanel();
+      send();
+      expect(handover).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        toUserId: 'agent-id', reason: 'VPN specialist', rowVersion: ticket.rowVersion
+      });
+      expect(find('.success-panel').textContent).toContain('Demo Agent');
+      selectOption('#edit-priority', 'Medium');
+      submit();
+      expect(update).toHaveBeenCalledWith(ticket.id, {
+        priorityId: 2, rowVersion: assigned.rowVersion
+      });
+    });
+
+    it('excludes the current owner and removes the action after an agent transfers ownership', async () => {
+      auth.signIn('Agent');
+      getById.mockReturnValue(of(assigned));
+      getAssignees.mockReturnValue(of([...assignees, { id: 'manager-id', name: 'Demo Manager' }]));
+      handover.mockReturnValue(of({
+        ...response, fromUserId: 'agent-id', fromUserName: 'Demo Agent',
+        toUserId: 'manager-id', toUserName: 'Demo Manager',
+        performedByUserId: 'agent-id', performedByUserName: 'Demo Agent',
+        ticket: { ...ticket, assignedToId: 'manager-id', assignedToName: 'Demo Manager', handoverCount: 1 }
+      }));
+      await render();
+      openPanel();
+      expect(find('#handover-recipient').textContent).not.toContain('Demo Agent');
+      fillPanel('Escalation', 'Demo Manager');
+      send();
+      expect(find('.success-panel').textContent).toContain('Demo Manager');
+      expect(element().querySelector('#open-handover')).toBeNull();
+    });
+
+    it.each(['Agent', 'Customer'] as const)('hides assignment of an unassigned ticket for %s', async role => {
+      auth.signIn(role);
+      await render();
+      expect(element().querySelector('#open-handover')).toBeNull();
+      expect(getAssignees).not.toHaveBeenCalled();
+    });
+
+    it('protects unsaved ticket edits', async () => {
+      auth.signIn('Admin');
+      await render();
+      enterTitle('My draft');
+      harness.detectChanges();
+      expect(find<HTMLButtonElement>('#open-handover').disabled).toBe(true);
+      expect(getAssignees).not.toHaveBeenCalled();
+    });
+
+    it('recovers from a failed lookup and rejects blank reasons', async () => {
+      getAssignees.mockReturnValueOnce(throwError(() => new Error('Offline')));
+      await render();
+      openPanel();
+      find<HTMLButtonElement>('app-ticket-handover .notice button').click();
+      harness.detectChanges();
+      fillPanel('   ');
+      send();
+      expect(find('#reason-error').textContent).toContain('Enter a reason');
+      expect(handover).not.toHaveBeenCalled();
+    });
+
+    it('blocks duplicate handovers and PATCH while ownership is changing', async () => {
+      const pending = new Subject<TicketHandoverDto>();
+      handover.mockReturnValue(pending);
+      await render();
+      openPanel();
+      fillPanel();
+      send();
+      send();
+      find<HTMLFormElement>('form[aria-busy="false"]').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true })
+      );
+      expect(handover).toHaveBeenCalledOnce();
+      expect(update).not.toHaveBeenCalled();
+      expect(find<HTMLButtonElement>('.page-header button').disabled).toBe(true);
+      pending.complete();
+      harness.detectChanges();
+      expect(find('.ticket-detail-save-recovery')).toBeTruthy();
+    });
+
+    it('retains the reason on a rejected submission and allows correction', async () => {
+      handover.mockReturnValueOnce(throwError(() => new HttpErrorResponse({
+        status: 400, error: { detail: 'Choose a different recipient.' }
+      })));
+      await render();
+      openPanel();
+      fillPanel();
+      send();
+      expect(find('app-ticket-handover [role="alert"]').textContent).toContain('Choose');
+      expect(find<HTMLTextAreaElement>('#handover-reason').value.trim()).toBe('VPN specialist');
+      send();
+      expect(find('.success-panel')).toBeTruthy();
+    });
+
+    it.each([409, 403])('requires reload after HTTP %i', async status => {
+      handover.mockReturnValue(throwError(() => new HttpErrorResponse({ status })));
+      await render();
+      openPanel();
+      fillPanel();
+      send();
+      expect(find<HTMLFieldSetElement>('app-ticket-handover fieldset').disabled).toBe(true);
+      reloadConflict();
+      expect(element().querySelector('app-ticket-handover')).toBeNull();
+      expect(getById).toHaveBeenCalledTimes(2);
+    });
+
+    it('locks both forms when the response contains another ticket', async () => {
+      handover.mockReturnValue(of({ ...response, ticket: { ...assigned, id: 2 } }));
+      await render();
+      openPanel();
+      fillPanel();
+      send();
+      expect(find('.ticket-detail-save-recovery')).toBeTruthy();
+      expect(element().querySelectorAll('fieldset:disabled')).toHaveLength(2);
+    });
+
+    it('ignores a late handover from the previous session', async () => {
+      const pending = new Subject<TicketHandoverDto>();
+      handover.mockReturnValue(pending);
+      await render();
+      openPanel();
+      fillPanel();
+      send();
+      auth.signIn('Customer');
+      pending.next(response);
+      harness.detectChanges();
+      expect(element().querySelector('.success-panel')).toBeNull();
+      expect(element().querySelector('app-ticket-handover')).toBeNull();
+      expect(element().textContent).not.toContain('Demo Agent');
+    });
+  });
 
   it('shows loading and then full ticket metadata', async () => {
     const response = new Subject<TicketDetailDto>();
