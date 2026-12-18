@@ -2,20 +2,16 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
-  inject
+  inject,
+  signal
 } from '@angular/core';
-
-import {
-  isGlobalHttpError,
-  parseApiError
-} from '../../../../core/utils/api-error.utils';
-import { RevealNoticeDirective } from '../../../../shared/directives/reveal-notice.directive';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 
 import {
   catchError,
+  distinctUntilChanged,
   map,
   Observable,
   of,
@@ -25,81 +21,197 @@ import {
 } from 'rxjs';
 
 import { AuthService } from '../../../../core/services/auth.service';
+import type { AuthenticatedSessionContext } from '../../../../core/models/auth.models';
+import {
+  isGlobalHttpError,
+  parseApiError
+} from '../../../../core/utils/api-error.utils';
+import { RevealNoticeDirective } from '../../../../shared/directives/reveal-notice.directive';
 import { TicketService } from '../../services/ticket.service';
 import { canCreateTicket } from '../../ticket.permissions';
-
-import type { TicketListItemDto } from '../../models/ticket.models';
+import {
+  TICKET_STATUSES,
+  type TicketListItemDto,
+  type TicketStatus
+} from '../../models/ticket.models';
 
 type TicketListFailureState =
   | { kind: 'unavailable' }
   | { kind: 'error'; message: string };
 
 type TicketListState =
+  | { kind: 'signed-out' }
   | { kind: 'loading' }
   | { kind: 'empty' }
   | { kind: 'success'; tickets: TicketListItemDto[] }
   | TicketListFailureState;
 
+interface ScopedListState {
+  readonly session: AuthenticatedSessionContext | null;
+  readonly view: TicketListState;
+}
+
+interface TicketListFilters {
+  readonly search: string;
+  readonly status: TicketStatus | 'all';
+}
+
+interface ScopedFilters {
+  readonly session: AuthenticatedSessionContext;
+  readonly filters: TicketListFilters;
+}
+
+const SIGNED_OUT: TicketListState = { kind: 'signed-out' };
+const LOADING: TicketListState = { kind: 'loading' };
+const DEFAULT_FILTERS: TicketListFilters = { search: '', status: 'all' };
+
 @Component({
   selector: 'app-ticket-list',
   standalone: true,
-  imports: [
-  RouterLink,
-  DatePipe,
-  RevealNoticeDirective
-],
+  imports: [RouterLink, DatePipe, RevealNoticeDirective],
   templateUrl: './ticket-list.html',
   styleUrl: './ticket-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class TicketList {
-
   private readonly ticketService = inject(TicketService);
   private readonly authService = inject(AuthService);
-
   private readonly reloadRequests = new Subject<void>();
+  private readonly scopedFilters = signal<ScopedFilters | null>(null);
 
-  protected readonly canCreate = computed(() =>
-    canCreateTicket(this.authService.userRole())
-  );
+  protected readonly statuses = TICKET_STATUSES;
+  protected readonly canCreate = computed(() => {
+    const session = this.authService.sessionContext();
+    return this.authService.isCurrentSession(session) &&
+      canCreateTicket(session?.role ?? null);
+  });
 
-
-
-  protected readonly state = toSignal(
-    this.reloadRequests.pipe(
-      startWith(void 0),
-      switchMap(() => this.loadTickets())
+  private readonly loadedState = toSignal(
+    toObservable(this.authService.sessionContext).pipe(
+      startWith(this.authService.sessionContext()),
+      distinctUntilChanged(),
+      switchMap(session => this.observeSession(session))
     ),
     { requireSync: true }
   );
 
+  protected readonly state = computed<TicketListState>(() => {
+    const session = this.authService.sessionContext();
+
+    if (!this.authService.isCurrentSession(session)) {
+      return SIGNED_OUT;
+    }
+
+    const loaded = this.loadedState();
+
+    // Hide the earlier session's rows before toObservable emits the change.
+    return loaded.session === session ? loaded.view : LOADING;
+  });
+
+  protected readonly filters = computed(() => {
+    const scoped = this.scopedFilters();
+
+    return scoped && scoped.session === this.authService.sessionContext()
+      ? scoped.filters
+      : DEFAULT_FILTERS;
+  });
+
+  protected readonly hasFilters = computed(() => {
+    const { search, status } = this.filters();
+    return search.length > 0 || status !== 'all';
+  });
+
+  protected readonly visibleTickets = computed(() => {
+    const view = this.state();
+
+    if (view.kind !== 'success') {
+      return [];
+    }
+
+    const { search, status } = this.filters();
+    const query = search.trim().toLowerCase();
+
+    return view.tickets.filter(ticket =>
+      (status === 'all' || ticket.status === status) &&
+      (ticket.ticketNumber.toLowerCase().includes(query) ||
+        ticket.title.toLowerCase().includes(query))
+    );
+  });
+
   protected reload(): void {
-    this.reloadRequests.next();
+    const view = this.state();
+
+    if (view.kind !== 'loading' && view.kind !== 'signed-out') {
+      this.reloadRequests.next();
+    }
   }
 
-  private loadTickets(): Observable<TicketListState> {
-    return this.ticketService.list().pipe(
-      map(tickets => this.toListState(tickets)),
+  protected setSearch(search: string): void {
+    this.updateFilters({ search });
+  }
 
-      catchError((error: unknown) =>
-        of(this.getLoadFailure(error))
-      ),
+  protected setStatus(value: string): void {
+    const status = this.statuses.find(status => status === value) ?? 'all';
+    this.updateFilters({ status });
+  }
 
-      startWith({ kind: 'loading' } as const)
+  protected clearFilters(): void {
+    this.updateFilters(DEFAULT_FILTERS);
+  }
+
+  protected statusLabel(status: TicketStatus): string {
+    return status === 'InProgress' ? 'In progress' : status;
+  }
+
+  private updateFilters(changes: Partial<TicketListFilters>): void {
+    const session = this.authService.sessionContext();
+
+    if (!session || this.state().kind !== 'success') {
+      return;
+    }
+
+    this.scopedFilters.set({
+      session,
+      filters: { ...this.filters(), ...changes }
+    });
+  }
+
+  private observeSession(
+    session: AuthenticatedSessionContext | null
+  ): Observable<ScopedListState> {
+    if (!session) {
+      return of({ session, view: SIGNED_OUT });
+    }
+
+    return this.reloadRequests.pipe(
+      startWith(void 0),
+      switchMap(() => this.loadTickets(session)),
+      map(view => ({ session, view }))
     );
   }
 
-  private toListState(
-    tickets: TicketListItemDto[]
-  ): TicketListState {
+  private loadTickets(
+    session: AuthenticatedSessionContext
+  ): Observable<TicketListState> {
+    // A reload must not start a request for an obsolete session.
+    if (!this.authService.isCurrentSession(session)) {
+      return of(SIGNED_OUT);
+    }
+
+    return this.ticketService.list().pipe(
+      map(tickets => this.toListState(tickets)),
+      catchError((error: unknown) => of(this.getLoadFailure(error))),
+      startWith(LOADING)
+    );
+  }
+
+  private toListState(tickets: TicketListItemDto[]): TicketListState {
     return tickets.length === 0
       ? { kind: 'empty' }
       : { kind: 'success', tickets };
   }
 
-  private getLoadFailure(
-    error: unknown
-  ): TicketListFailureState {
+  private getLoadFailure(error: unknown): TicketListFailureState {
     if (isGlobalHttpError(error)) {
       return { kind: 'unavailable' };
     }
