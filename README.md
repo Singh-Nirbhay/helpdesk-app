@@ -10,13 +10,15 @@
 
 **A full-stack ticket management application for customers and support teams.**
 
-Customers can raise and track requests; support teams can review, assign and update tickets. The foundation focuses on server-enforced permissions, safe concurrent updates and predictable API behaviour before introducing more advanced support workflows.
+Customers can raise and track requests; support teams can review, assign and update tickets. P1 adds manager-controlled assignment, ownership-based work initiation, auditable handover and a role-scoped activity timeline to the ticket management foundation.
 
 `.NET 10` · `Angular 21` · `SQL Server 2022` · `EF Core` · `Docker Compose`
 
 [Workflow](#how-it-works) · [Architecture](#architecture) · [Engineering](#engineering-highlights) · [Verification](#verification) · [Quick start](#quick-start) · [Roadmap](docs/roadmap.md)
 
 ## Application Preview
+
+These screenshots show the original foundation; the current interface uses the Warm Graphite design system and updated ticket workspaces.
 
 <table>
   <tr>
@@ -47,9 +49,21 @@ Customers can raise and track requests; support teams can review, assign and upd
 
 ## How it works
 
-Follow a ticket from the customer to the support team. This is an illustrative user journey, not a strict status-transition policy.
+The implemented workflow separates assignment from status changes.
 
-<img src="docs/assets/diagrams/workflow.svg" alt="HelpDesk system architecture" width="600">
+```mermaid
+flowchart TD
+    A[Customer or Admin creates ticket] --> B[New, unassigned]
+    B --> C[Manager or Admin assigns eligible staff]
+    C --> D[New, assigned]
+    D --> E[Assigned staff starts work]
+    E --> F[InProgress]
+    D --> G[Authorized handover]
+    F --> G
+    G --> H[New owner, same status]
+```
+
+Assignment and handover do not change status. Assigned staff can also start work on reopened tickets. Resolution, verification and closure actions are reserved for the planned Resolution Passport.
 
 ### Who can do what?
 
@@ -59,9 +73,12 @@ Follow a ticket from the customer to the support team. This is an illustrative u
 | Create | Yes | No | No | Yes |
 | Edit title and description | Own New only | No | No | Yes |
 | Edit category and priority | Own New only | Yes | Yes | Yes |
-| Manage status and assignment | No | Yes | Yes | Yes |
+| Initially assign | No | No | Yes | Yes |
+| Transfer an assigned ticket | No | Own assigned only | Yes | Yes |
+| Start work | No | Own assigned only | Own assigned only | Own assigned only |
+| View activity | Public events on own tickets | Full timeline | Full timeline | Full timeline |
 
-All operations are subject to server-side validation. Hiding a control in the UI does not grant or revoke API access.
+All edits and ownership changes require a non-closed ticket; Start Work requires New or Reopened. Handover requires an eligible staff recipient and a reason. All operations are subject to server-side validation. Hiding a control in the UI does not grant or revoke API access.
 
 ## Architecture
 
@@ -90,6 +107,9 @@ Explore the [backend architecture](docs/architecture/overview.md) and [domain da
 | Unclear API failures | Structured ProblemDetails, validation errors and trace identifiers |
 | Stale authentication state | Session restoration, expiry handling and stale-response protection |
 | Conflicting ticket identifiers | SQL Server sequence plus unique index on ticket number |
+| Lost ownership history | Append-only handover records and field-level audit events |
+| Internal history exposure | Role-scoped activity timeline and assignment-note redaction |
+| Cross-session UI state | Session-scoped reads, drafts and mutation responses |
 
 ### Preventing lost updates
 
@@ -101,17 +121,17 @@ V1 and V2 represent opaque version values, not literal integer counters sent by 
 
 ## Verification
 
-Foundation verification snapshot (December 2, 2026):
+P1 workflow regression snapshot (December 21, 2026; local verification reported by the project developer):
 
 | Suite | Recorded passing tests |
 | --- | ---: |
-| Backend | 106 |
-| Frontend (25 spec files) | 338 |
-| **Total** | **444** |
+| Backend | 459 |
+| Frontend (26 spec files) | 701 |
+| **Total** | **1,160** |
 
-The foundation was also checked through application builds and a fresh-clone smoke test using a separate database. Test counts are not code-coverage percentages. See [testing and release checks](docs/testing.md) for reproducible commands.
+Application and test TypeScript compilation and the Angular production build passed. Backend regression uses an isolated SQL Server test database. Test counts are not code-coverage percentages. See [testing and release checks](docs/testing.md).
 
-The last recorded audit had no vulnerable NuGet packages or non-development npm findings; development-tooling advisories remain. Details and limitations are documented in [security](docs/security.md#dependency-audit-snapshot).
+SEC-001 remains a production-release blocker. See the [security record](docs/security/frontend-dependency-risk.md) for historical audit evidence, local-development controls and the remediation gate. Passing builds and a development milestone merge do not establish production security clearance.
 
 ## Quick start
 
@@ -145,4 +165,4 @@ The setup guide includes four development accounts; no passwords or signing keys
 
 ## Project evolution
 
-The current documentation describes the Milestones 1–6 foundation. Future capability changes will be reflected in the relevant guides and diagrams as they are implemented and verified. See the [roadmap](docs/roadmap.md) for the separation between implemented and proposed work.
+The current documentation describes the Milestones 1–6 foundation and P1 workflow, audit and handover milestone. Investigation Memory and Resolution Passport are planned, not implemented. See the [roadmap](docs/roadmap.md) for the separation between implemented and proposed work.

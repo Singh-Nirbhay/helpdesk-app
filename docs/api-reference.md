@@ -35,6 +35,10 @@ transition without that ownership is forbidden (403). A stale version
 is a conflict (409). Classification and other metadata permissions
 remain role- and field-scoped. No assignment is implied by PATCH.
 
+### Activity timeline
+
+GET /api/tickets/{id}/timeline returns audit history ordered by occurrence time and then ID. Customers see public events on tickets they created; assignment notes are redacted. Staff can read full timelines for visible tickets. A ticket outside the caller's visibility returns 404. The handover reason is required, limited to 500 characters and retained for authorized staff.
+
 | Status | Meaning in the ticket API |
 | --- | --- |
 | 400 | Invalid input or reference, missing/invalid version |

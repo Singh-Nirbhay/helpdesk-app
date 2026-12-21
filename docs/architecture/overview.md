@@ -4,7 +4,9 @@
 
 HelpDesk is a layered, single-API application rather than a microservice system. The frontend consumes HTTP contracts; services implement business rules and coordinate persistence. The current local Docker configuration provisions SQL Server only.
 
-<img src="../assets/diagrams/db.webp" alt="Database ERD" width="600">
+<img src="../assets/diagrams/db.webp" alt="Conceptual foundation request path" width="600">
+
+This illustration is from the original foundation; see the current [domain model](data-model.md) for the workflow and history schema.
 
 This is a conceptual request path, not a complete middleware execution trace. Exception handling and status-code pages wrap the pipeline; authorization occurs before protected controller actions. DTOs define HTTP contracts, validators enforce input shape, and services apply business and data-dependent rules.
 
@@ -42,5 +44,8 @@ Backend dependencies flow from controllers to services to persistence. Services 
 | EF Core RowVersion | Protect edits against lost updates | Clients must supply the loaded version and handle conflicts |
 | SQL Server sequence | Allocate ticket numbers centrally | Sequence gaps are possible; uniqueness is enforced by an index |
 | SQLite plus SQL Server tests | Fast logic feedback and real-provider verification | SQLite behaviour is not a substitute for SQL Server semantics |
+| Centralized workflow policy | Separate legal status changes from ownership changes | Resolution and closure require dedicated future operations |
+| Append-only history | Preserve ownership and audit history alongside mutations | Application checks do not constrain privileged direct SQL |
+| Session-scoped workspaces | Invalidate prior requests and drafts across account changes | Cancellation does not establish server rollback |
 
 See [data model](data-model.md), [security](../security.md) and [testing](../testing.md).
