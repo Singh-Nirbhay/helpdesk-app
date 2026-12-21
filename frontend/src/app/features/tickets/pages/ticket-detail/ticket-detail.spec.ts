@@ -519,8 +519,38 @@ function editControl(name: string): AbstractControl {
       send();
       expect(find('.success-panel')).toBeTruthy();
     });
+    it('does not classify a handover 401 as a ticket conflict', async () => {
+      handover.mockReturnValue(
+        throwError(() => new HttpErrorResponse({
+          status: 401,
+          statusText: 'Unauthorized'
+        }))
+      );
 
-    it.each([409, 403])('requires reload after HTTP %i', async status => {
+      await render();
+      openPanel();
+      fillPanel();
+      send();
+
+      expect(element().querySelector('.conflict-panel')).toBeNull();
+
+      expect(
+        element().querySelector('.ticket-detail-save-recovery')
+      ).toBeNull();
+
+      expect(
+        element().querySelector('app-ticket-handover [role="alert"]')
+      ).toBeNull();
+
+      expect(
+        find<HTMLFieldSetElement>('app-ticket-handover fieldset').disabled
+      ).toBe(false);
+
+      expect(handover).toHaveBeenCalledOnce();
+      expect(getById).toHaveBeenCalledOnce();
+      expect(getTimeline).toHaveBeenCalledOnce();
+    });
+    it.each([409, 403, 404])('requires reload after HTTP %i', async status => {
       handover.mockReturnValue(throwError(() => new HttpErrorResponse({ status })));
       await render();
       openPanel();

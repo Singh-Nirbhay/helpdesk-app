@@ -565,7 +565,74 @@ it('keeps hidden and non-submitted fields out of inline validation', async () =>
     completeTimeline();
     expect(element().textContent).toContain('Ticket updated successfully.');
   });
+  it('delegates handover 401 to authentication without a conflict notice', async () => {
+    await renderReady('Manager');
 
+    find<HTMLButtonElement>('#open-handover').click();
+    harness.detectChanges();
+
+    http.expectOne({
+      method: 'GET',
+      url: assigneesUrl
+    }).flush([
+      { id: 'agent-id', name: 'Demo Agent' }
+    ]);
+
+    harness.detectChanges();
+
+    selectOption('#handover-recipient', 'Demo Agent');
+
+    const reason = find<HTMLTextAreaElement>('#handover-reason');
+
+    reason.value = 'Assign to VPN specialist';
+    reason.dispatchEvent(new Event('input', { bubbles: true }));
+
+    harness.detectChanges();
+
+    find<HTMLFormElement>('app-ticket-handover form').dispatchEvent(
+      new Event('submit', {
+        bubbles: true,
+        cancelable: true
+      })
+    );
+
+    harness.detectChanges();
+
+    const request = http.expectOne({
+      method: 'POST',
+      url: `${ticketUrl}/handover`
+    });
+
+    expect(request.request.body).toStrictEqual({
+      toUserId: 'agent-id',
+      reason: 'Assign to VPN specialist',
+      rowVersion: ticket.rowVersion
+    });
+
+    request.flush(null, {
+      status: 401,
+      statusText: 'Unauthorized'
+    });
+
+    expect(logout).toHaveBeenCalledOnce();
+    expect(auth.sessionContext()).toBeNull();
+
+    harness.detectChanges();
+
+    expect(element().querySelector('.conflict-panel')).toBeNull();
+    expect(localAlert()).toBeNull();
+
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+
+    expect(notifications.notification()).toBeNull();
+    expect(element().querySelector('app-ticket-handover')).toBeNull();
+    expect(element().querySelector('form')).toBeNull();
+    expect(element().textContent).not.toContain(ticket.ticketNumber);
+
+    http.expectNone(ticketUrl);
+    http.expectNone(timelineUrl);
+  });
   it.each([401, 403, 404])('preserves ownership of PATCH status %i', async status => {
     await renderReady();
     const activeContext = auth.sessionContext();

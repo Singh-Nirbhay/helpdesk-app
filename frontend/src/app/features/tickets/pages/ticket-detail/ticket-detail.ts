@@ -336,15 +336,25 @@ export class TicketDetail {
 
   private getHandoverError(error: unknown): SaveState {
     const { status, message } = parseApiError(error);
-    if (isGlobalHttpError(error) || this.isUncertainOutcome(status)) {
-      return { kind: 'uncertain', message: 'The handover could not be confirmed.' };
+
+    if (status === 401) {
+      return { kind: 'idle' };
     }
-    if (status === 409 || status === 403 || status === 404 || status === 401) {
+
+    if (isGlobalHttpError(error) || this.isUncertainOutcome(status)) {
+      return {
+        kind: 'uncertain',
+        message: 'The handover could not be confirmed.'
+      };
+    }
+
+    if (status === 409 || status === 403 || status === 404) {
       return {
         kind: 'conflict',
         message: 'The assignment or your access may have changed. Reload to check the ticket. Reloading discards the handover draft.'
       };
     }
+
     return { kind: 'handover-error', message };
   }
 
