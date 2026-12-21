@@ -5,7 +5,7 @@
 | Property | Value |
 |---|---|
 | Recorded | 2026-12-12 |
-| Status | Open — Upstream blocked |
+| Status | Open — Compatible remediation unverified |
 | Priority | High |
 | Classification | Production release blocker |
 | Verified baseline | `f6667d4` |
@@ -182,12 +182,75 @@ the identified vulnerabilities before production release.
 SEC-001 remains open, high priority, unresolved and a
 production release blocker.
 
+
 ## 11. Weekly review — 2026-12-21
 
-- NuGet audit: [actual result]
-- npm production audit: [actual result]
-- npm full audit: [actual severity counts and affected libraries]
-- Dependency baseline: unchanged.
-- Decision: retain the verified Angular 21 baseline under
-  the existing controlled local-development approval.
-- SEC-001: remains open; production release is not approved.
+### Audit results
+
+| Audit | Findings |
+|---|---|
+| NuGet — direct and transitive | 0 |
+| npm — production dependencies | 0 |
+| npm — complete dependency graph | 16 |
+| Severity distribution | 15 moderate, 1 high |
+
+The complete npm audit contains 30 underlying advisory
+records across five libraries.
+
+| Library | Installed version | Advisory records |
+|---|---|---:|
+| tar | 7.5.24 | 22 |
+| css-what | 7.0.0 | 3 |
+| glob | 13.0.7 | 2 |
+| minimatch | 10.2.6 | 2 |
+| semver | 7.7.4 | 1 |
+
+### Change since the previous review
+
+One additional moderate package finding was identified.
+
+The new advisory is CVE-2026-137201
+(GHSA-rfgr-cjwv-66j6), published on 2026-12-15.
+
+It affects version-range parsing in semver and may cause
+denial of service through excessive CPU consumption.
+
+Reference:
+https://github.com/advisories/GHSA-rfgr-cjwv-66j6
+
+The installed semver version is 7.7.4.
+The patched version in the 7.x line is 7.8.6.
+
+Angular CLI and Angular Build 21.2.33 both pin semver 7.7.4.
+The affected package is development-only in the committed
+lockfile.
+
+### Baseline assessment
+
+The package manifest and lockfile remain unchanged.
+All affected package entries are development dependencies
+in the retained lockfile.
+
+No dependency installation, override or framework upgrade
+was performed during this review.
+
+Angular CLI 21.2.34 is a candidate for isolated evaluation.
+Its compatibility and remediation effectiveness have not
+yet been verified.
+
+### Decision and follow-up
+
+- Project owner: Nirbhay Singh
+- Controlled local-development risk acceptance: Reaffirmed.
+- Development milestone integration: Permitted.
+- Production release approval: Not granted.
+- SEC-001 remediation status: Open and unresolved.
+- Follow-up: Evaluate compatible tooling updates separately
+  from the P1 integration.
+- Next weekly review: 2026-12-28, or earlier if relevant
+  upstream evidence becomes available.
+
+The existing development controls remain mandatory.
+A successful production build or milestone merge does not
+establish production security clearance.
+~~~~
