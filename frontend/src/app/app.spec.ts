@@ -34,7 +34,9 @@ describe('App', () => {
     expiresAtUtc: '2099-01-01T00:00:00Z',
     email: 'agent@helpdesk.local',
     fullName: 'Demo Agent',
-    role: 'Agent'
+    role: 'Agent',
+    userId: 'demo-user-1'
+
   };
 
   const authMock = {
@@ -84,7 +86,7 @@ describe('App', () => {
     expect(
       getElement().querySelector('.app-brand')
         ?.textContent
-    ).toContain('HelpDesk Application');
+    ).toContain('HelpDesk');
 
     expect(
       getElement().querySelector('router-outlet')
@@ -103,6 +105,11 @@ describe('App', () => {
     expect(
       getElement().querySelector('.login-link')
     ).not.toBeNull();
+
+    expect(
+      getElement().querySelector('.app-navigation')
+    ).toBeNull();
+
   });
 
   it('displays the authenticated name and role', () => {
@@ -188,5 +195,58 @@ describe('App', () => {
       });
     }
   );
+it('renders accessible navigation for authenticated users',
+  () => {
+
+    session.set(demoSession);
+    fixture.detectChanges();
+
+    const navigation = getElement()
+      .querySelector<HTMLElement>(
+        'nav[aria-label="Main navigation"]'
+      );
+
+    expect(navigation).not.toBeNull();
+
+    const links = Array.from(
+      navigation!.querySelectorAll('a')
+    );
+
+    expect(
+      links.map(link => link.textContent?.trim())
+    ).toEqual([
+      'Dashboard',
+      'Tickets'
+    ]);
+  }
+);
+
+it('moves keyboard focus to the main content using the skip link',
+  () => {
+
+    const skipLink = getElement()
+      .querySelector<HTMLAnchorElement>('.skip-link');
+
+    const mainContent = getElement()
+      .querySelector<HTMLElement>('main#main-content');
+
+    expect(skipLink).not.toBeNull();
+    expect(mainContent).not.toBeNull();
+
+    expect(
+      skipLink?.getAttribute('href')
+    ).toBe('#main-content');
+
+    expect(
+      mainContent?.getAttribute('tabindex')
+    ).toBe('-1');
+
+    skipLink!.click();
+
+    expect(document.activeElement)
+      .toBe(mainContent);
+  }
+);
+
 
 });

@@ -1,5 +1,4 @@
-﻿
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace HelpDesk.Api.DTOs;
 
@@ -15,12 +14,14 @@ public record LoginRequestDto(
     string Email,
     string Password
 );
+
 public record AuthResponseDto(
     string AccessToken,
     DateTimeOffset ExpiresAtUtc,
     string Email,
     string FullName,
-    string Role
+    string Role,
+    string UserId
 );
 
 public record CurrentUserDto(

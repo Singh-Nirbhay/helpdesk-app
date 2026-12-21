@@ -93,12 +93,15 @@ describe.each(['login', 'register'] as const)(
     }
 
     function fillValidForm(): void {
+      const password = 'ValidPassword1!';
+
       if (endpoint === 'register') {
         enterValue('fullName', 'Test Customer');
+        enterValue('confirmPassword', password);
       }
 
       enterValue('email', 'customer@example.test');
-      enterValue('password', 'ValidPassword1!');
+      enterValue('password', password);
     }
 
     function submit(): void {
@@ -137,6 +140,10 @@ describe.each(['login', 'register'] as const)(
     function expectSubmissionReleased(): void {
       expect(getInput('email').readOnly).toBe(false);
       expect(getInput('password').readOnly).toBe(false);
+
+      if (endpoint === 'register') {
+        expect(getInput('confirmPassword').readOnly).toBe(false);
+      }
     }
 
     beforeEach(async () => {
@@ -460,6 +467,12 @@ describe.each(['login', 'register'] as const)(
 
       if (endpoint === 'register') {
         expect(getInput('fullName').readOnly).toBe(true);
+
+        expect(getInput('confirmPassword').readOnly).toBe(true);
+
+        expect(request.request.body).not.toHaveProperty(
+          'confirmPassword'
+        );
       }
 
       request.flush(

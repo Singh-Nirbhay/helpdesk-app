@@ -21,6 +21,10 @@ public class Ticket
 
     public TicketStatus Status { get; set; } = TicketStatus.New;
 
+    public ClosureType? ClosureType { get; set; }
+
+    public int HandoverCount { get; set; } = 0;
+
     public string CreatedById { get; set; } = string.Empty;
     public ApplicationUser CreatedBy { get; set; } = null!;
 

@@ -14,7 +14,9 @@ flowchart TB
 
 ## Verification snapshot and commands
 
-Last recorded successful test results: **106 backend tests** (Milestone 6A) and **338 frontend tests across 25 spec files** (after dependency remediation). These are test counts, not code-coverage percentages.
+P1 reference results (local verification reported by the project developer, December 21, 2026): **459 backend tests** and **701 frontend tests across 26 spec files**. Application and test TypeScript compilation and the Angular production build passed. The existing application-shell stylesheet budget warning remains recorded. These are test counts, not code-coverage percentages.
+
+Regression covers role and ownership rules, status transitions, append-only history, SQL Server concurrency, session boundaries, structured errors, handover, activity timeline and the ticket list workspace.
 
 ### Backend — complete suite with an isolated SQL Server database
 
@@ -75,12 +77,26 @@ From the repository root, after `npm ci`:
 
 ```powershell
 cd frontend
-npx ng test --watch=false
-npx tsc --noEmit -p tsconfig.spec.json
-npx ng build --configuration production
+node .\node_modules\typescript\lib\tsc.js --noEmit -p tsconfig.app.json
+node .\node_modules\typescript\lib\tsc.js --noEmit -p tsconfig.spec.json
+npm test -- --watch=false
+npm run build -- --configuration production
 ```
 
 Frontend tests use mocked HTTP responses; the running API and SQL Server are not required for this suite.
+
+### Integrated browser acceptance
+
+Use separate browser sessions and disposable local test tickets.
+
+- Create as Customer; verify New, unassigned status and public activity.
+- Assign as Manager/Admin; verify only the assigned staff member can start work and initial assignment leaves the handover count at zero.
+- Exercise stale RowVersion recovery in two sessions; rejected mutations must not change ownership or add history.
+- Transfer to another staff member; verify the count, new owner and timeline refresh.
+- Check customer ownership-scoped reads, redacted assignment notes and account switching without stale data.
+- Check list search/filter, keyboard access, notice visibility and responsive layout.
+
+Record actual manual results separately from automated test counts.
 
 ### Release checks
 

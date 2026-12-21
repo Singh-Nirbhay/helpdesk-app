@@ -27,7 +27,7 @@ import type { ValidatorFn } from '@angular/forms';
 
 import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-
+import { RevealNoticeDirective } from '../../../shared/directives/reveal-notice.directive';
 import { finalize, switchMap } from 'rxjs';
 
 import { AuthService } from '../../../core/services/auth.service';
@@ -63,12 +63,38 @@ const passwordComplexityValidator: ValidatorFn = control => {
     : { passwordComplexity: true };
 };
 
+const passwordsMatchValidator: ValidatorFn = control => {
+  const password: unknown =
+    control.get('password')?.value;
+
+  const confirmation: unknown =
+    control.get('confirmPassword')?.value;
+
+  // Required validators handle empty fields independently.
+  if (
+    typeof password !== 'string' ||
+    typeof confirmation !== 'string' ||
+    password === '' ||
+    confirmation === ''
+  ) {
+    return null;
+  }
+
+  return password === confirmation
+    ? null
+    : { passwordMismatch: true };
+};
+
 @Component({
   selector: 'app-register',
   standalone: true,
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [
+   ReactiveFormsModule,
+   RouterLink,
+   RevealNoticeDirective
+  ],
   templateUrl: './register.component.html',
-  styleUrl: './register.component.css',
+  styleUrl: '../auth-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class RegisterComponent {
@@ -101,8 +127,24 @@ export class RegisterComponent {
       Validators.minLength(12),
       Validators.maxLength(128),
       passwordComplexityValidator
+    ]],
+
+    confirmPassword: ['', [
+      Validators.required
     ]]
+  }, {
+    validators: passwordsMatchValidator
   });
+
+  protected shouldShowConfirmPasswordError(): boolean {
+    const confirmation = this.form.controls.confirmPassword;
+
+    return confirmation.touched && (
+      confirmation.invalid ||
+      this.form.hasError('passwordMismatch')
+    );
+  }
+
 
   protected submit(): void {
     if (this.isSubmitting()) {
@@ -124,7 +166,13 @@ export class RegisterComponent {
       return;
     }
 
-    const payload: RegisterRequest = this.form.getRawValue();
+    const { fullName, email, password } = this.form.getRawValue();
+
+    const payload: RegisterRequest = {
+      fullName,
+      email,
+      password
+    };
 
     this.isSubmitting.set(true);
 

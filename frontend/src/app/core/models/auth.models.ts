@@ -21,10 +21,20 @@ export interface AuthResponse {
   readonly email: string;
   readonly fullName: string;
   readonly role: AppRole;
+  readonly userId: string;
 }
 
 export interface CurrentUser {
   readonly id: string;
   readonly email: string;
+  readonly role: AppRole;
+}
+
+/**
+ * Identifies one accepted authentication session.
+ * Compare contexts by reference to detect session replacement.
+ */
+export interface AuthenticatedSessionContext {
+  readonly userId: string;
   readonly role: AppRole;
 }

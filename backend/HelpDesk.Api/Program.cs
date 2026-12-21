@@ -58,8 +58,20 @@ builder.Services.AddControllers(options =>
 })
 .AddJsonOptions(options =>
 {
-    options.JsonSerializerOptions.Converters.Add(
+    var converters = options.JsonSerializerOptions.Converters;
+
+    converters.Add(
         new JsonStringEnumConverter<TicketStatus>(
+            namingPolicy: null,
+            allowIntegerValues: false));
+
+    converters.Add(
+        new JsonStringEnumConverter<ClosureType>(
+            namingPolicy: null,
+            allowIntegerValues: false));
+
+    converters.Add(
+        new JsonStringEnumConverter<TicketAuditEventType>(
             namingPolicy: null,
             allowIntegerValues: false));
 });
@@ -161,14 +173,35 @@ builder.Services.AddAuthorization();
 
 
 //application service
-builder.Services.AddScoped<ILookupService, LookupService>();
-builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<
+    ILookupService,
+    LookupService>();
+
+builder.Services.AddScoped<
+    IAuthService,
+    AuthService>();
+builder.Services.AddSingleton<
+    TimeProvider>(TimeProvider.System);
 
 builder.Services.AddScoped<
     ITicketNumberGenerator,
     SqlServerTicketNumberGenerator>();
 
-builder.Services.AddScoped<ITicketService, TicketService>();
+builder.Services.AddScoped<
+    ITicketAuditRecorder,
+    TicketAuditRecorder>();
+
+builder.Services.AddScoped<
+    ITicketService,
+    TicketService>();
+
+builder.Services.AddScoped<
+    ITicketHandoverService,
+    TicketHandoverService>();
+
+builder.Services.AddScoped<
+    ITicketTimelineService,
+    TicketTimelineService>();
 
 //Registering the option pattern
 builder.Services.AddOptions<JwtOptions>()

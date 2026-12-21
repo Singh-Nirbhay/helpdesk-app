@@ -45,12 +45,13 @@ describe('RegisterComponent', () => {
   };
 
   const response: AuthResponse = {
-    accessToken: 'test-access-token',
-    expiresAtUtc: '2099-01-01T00:00:00Z',
-    email: validPayload.email,
-    fullName: validPayload.fullName,
-    role: 'Customer'
-  };
+  accessToken: 'test-access-token',
+  expiresAtUtc: '2099-01-01T00:00:00Z',
+  email: validPayload.email,
+  fullName: validPayload.fullName,
+  role: 'Customer',
+  userId: 'customer-1'
+};
 
   beforeEach(() => {
     response$ = new Subject<AuthResponse>();
@@ -99,11 +100,13 @@ describe('RegisterComponent', () => {
   }
 
   function fillForm(
-    payload: RegisterRequest = validPayload
+    payload: RegisterRequest = validPayload,
+    confirmation: string = payload.password
   ): void {
     enterValue('register-full-name', payload.fullName);
     enterValue('register-email', payload.email);
     enterValue('register-password', payload.password);
+    enterValue('register-confirm-password', confirmation);
   }
 
   function submitForm(): void {
@@ -127,6 +130,19 @@ describe('RegisterComponent', () => {
       )!;
   }
 
+  function confirmationInput(): HTMLInputElement {
+    return getElement()
+      .querySelector<HTMLInputElement>(
+        '#register-confirm-password'
+      )!;
+  }
+
+  function confirmationErrorText(): string {
+    return getElement()
+      .querySelector('#register-confirm-password-error')
+      ?.textContent?.trim() ?? '';
+  }
+
   it('does not display validation errors initially', () => {
     expect(getElement().textContent)
       .not.toContain('Full name is required.');
@@ -136,6 +152,12 @@ describe('RegisterComponent', () => {
 
     expect(getElement().textContent)
       .not.toContain('Password is required.');
+
+    expect(confirmationErrorText()).toBe('');
+
+    expect(
+      confirmationInput().getAttribute('aria-invalid')
+    ).toBe('false');
   });
 
   it('rejects an empty registration form', () => {
@@ -151,6 +173,13 @@ describe('RegisterComponent', () => {
 
     expect(getElement().textContent)
       .toContain('Password is required.');
+
+    expect(confirmationErrorText())
+      .toContain('Please confirm your password.');
+
+    expect(
+      confirmationInput().getAttribute('aria-invalid')
+    ).toBe('true');
   });
 
   it('rejects a whitespace-only full name', () => {
@@ -246,6 +275,11 @@ describe('RegisterComponent', () => {
       .toHaveBeenCalledWith(validPayload);
 
     expect(submitButton().disabled).toBe(true);
+
+    expect(confirmationInput().readOnly).toBe(true);
+
+    expect(authMock.register.mock.calls[0][0])
+      .not.toHaveProperty('confirmPassword');
   });
 
   it('normalizes the name without changing the password', () => {
@@ -295,6 +329,8 @@ describe('RegisterComponent', () => {
     ).toContain('Registration could not be completed.');
 
     expect(submitButton().disabled).toBe(false);
+
+    expect(confirmationInput().readOnly).toBe(false);
   });
 
   it('navigates to dashboard after successful registration',
@@ -377,5 +413,136 @@ describe('RegisterComponent', () => {
       expect(navigate).not.toHaveBeenCalled();
     }
   );
+
+  it('rejects registration when password confirmation is empty', () => {
+    fillForm(validPayload, '');
+
+    submitForm();
+
+    expect(authMock.register).not.toHaveBeenCalled();
+
+    expect(confirmationErrorText())
+      .toContain('Please confirm your password.');
+
+    expect(
+      confirmationInput().getAttribute('aria-invalid')
+    ).toBe('true');
+  });
+
+  it.each([
+    ['different password', 'DifferentPass!2026'],
+    ['different letter casing', 'strongPass!2026'],
+    ['additional whitespace', 'StrongPass!2026 ']
+  ])(
+    'rejects password confirmation with %s',
+    (_scenario, confirmation) => {
+      fillForm(validPayload, confirmation);
+
+      expect(confirmationErrorText()).toBe('');
+
+      submitForm();
+
+      expect(authMock.register).not.toHaveBeenCalled();
+
+      expect(confirmationErrorText())
+        .toContain('Passwords do not match.');
+
+      expect(
+        confirmationInput().getAttribute('aria-invalid')
+      ).toBe('true');
+    }
+  );
+
+  it('revalidates confirmation when either password changes', () => {
+    fillForm();
+
+    confirmationInput().dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+
+    expect(confirmationErrorText()).toBe('');
+
+    const changedPassword = 'StrongPass!2027';
+
+    enterValue('register-password', changedPassword);
+
+    expect(confirmationErrorText())
+      .toContain('Passwords do not match.');
+
+    expect(
+      confirmationInput().getAttribute('aria-invalid')
+    ).toBe('true');
+
+    submitForm();
+
+    expect(authMock.register).not.toHaveBeenCalled();
+
+    enterValue('register-confirm-password', changedPassword);
+
+    expect(confirmationErrorText()).toBe('');
+
+    expect(
+      confirmationInput().getAttribute('aria-invalid')
+    ).toBe('false');
+
+    submitForm();
+
+    expect(authMock.register)
+      .toHaveBeenCalledExactlyOnceWith({
+        ...validPayload,
+        password: changedPassword
+      });
+  });
+
+  it('preserves password server errors when confirmation changes', () => {
+    fillForm();
+    submitForm();
+
+    response$.error(
+      new HttpErrorResponse({
+        status: 400,
+        statusText: 'Bad Request',
+        error: {
+          title: 'Registration failed',
+          status: 400,
+          errors: {
+            password: ['The password was rejected.']
+          }
+        }
+      })
+    );
+
+    fixture.detectChanges();
+
+    const passwordError = getElement()
+      .querySelector('#register-password-server-error');
+
+    expect(passwordError?.textContent)
+      .toContain('The password was rejected.');
+
+    enterValue(
+      'register-confirm-password',
+      'DifferentPass!2026'
+    );
+
+    confirmationInput().dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+
+    expect(confirmationErrorText())
+      .toContain('Passwords do not match.');
+
+    enterValue(
+      'register-confirm-password',
+      validPayload.password
+    );
+
+    expect(confirmationErrorText()).toBe('');
+
+    expect(
+      getElement()
+        .querySelector('#register-password-server-error')
+        ?.textContent
+    ).toContain('The password was rejected.');
+  });
+
 
 });

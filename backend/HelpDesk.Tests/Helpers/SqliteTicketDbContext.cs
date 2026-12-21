@@ -22,6 +22,8 @@ internal sealed class SqliteTicketDbContext : HelpDeskDbContext
             "dbo");
 
         ConfigureTicketForSqlite(modelBuilder);
+
+        ConfigureAuditEventForSqlite(modelBuilder);
     }
 
     private static void ConfigureTicketForSqlite(
@@ -41,6 +43,17 @@ internal sealed class SqliteTicketDbContext : HelpDeskDbContext
                     value, TimeSpan.Zero));
 
         ticket.Property(t => t.UpdatedAt)
+            .HasConversion(
+                value => value.UtcTicks,
+                value => new DateTimeOffset(
+                    value, TimeSpan.Zero));
+    }
+
+    private static void ConfigureAuditEventForSqlite(
+        ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TicketAuditEvent>()
+            .Property(e => e.OccurredAt)
             .HasConversion(
                 value => value.UtcTicks,
                 value => new DateTimeOffset(

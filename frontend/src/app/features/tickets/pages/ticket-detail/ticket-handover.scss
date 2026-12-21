@@ -1,0 +1,10 @@
+:host { display: block; margin-bottom: var(--space-5); }
+section, fieldset, form {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+h2, p { margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: var(--font-size-section); }
+fieldset { padding: 0; border: 0; margin: 0; }
+button { justify-self: start; }

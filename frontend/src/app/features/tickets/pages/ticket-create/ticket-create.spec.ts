@@ -64,6 +64,8 @@ describe('TicketCreate', () => {
     assignedToName: null,
     createdAt: '2026-12-01T07:00:00Z',
     updatedAt: '2026-12-01T07:00:00Z',
+    closureType: null,
+    handoverCount: 0,
     rowVersion: 'AAAAAAAAB9M='
   };
 

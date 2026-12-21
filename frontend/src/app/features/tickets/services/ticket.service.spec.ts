@@ -23,6 +23,9 @@ import type {
   TicketDetailDto,
   CreateTicketRequestDto,
   UpdateTicketRequestDto,
+  HandoverTicketRequestDto,
+  TicketHandoverDto,
+  TicketAuditEventDto,
   LookupsResponseDto,
   AssigneeLookupItemDto
 } from '../models/ticket.models';
@@ -50,6 +53,8 @@ describe('TicketService', () => {
     assignedToName: null,
     createdAt: '2026-12-01T07:00:00Z',
     updatedAt: '2026-12-01T07:00:00Z',
+    closureType: null,
+    handoverCount: 0,
     rowVersion: 'AAAAAAAAB9M='
   };
 
@@ -100,6 +105,32 @@ describe('TicketService', () => {
     expect(await result).toEqual(ticket);
   });
 
+  it('retrieves the role-filtered activity for the requested ticket', async () => {
+    const event: TicketAuditEventDto = {
+      id: 9,
+      ticketId: ticket.id,
+      eventType: 'AssignmentChanged',
+      actorName: 'Demo Manager',
+      actorRole: 'Manager',
+      fieldName: 'AssignedTo',
+      oldValue: 'Unassigned',
+      newValue: 'Demo Agent',
+      note: 'VPN specialist',
+      isPublic: true,
+      occurredAt: ticket.createdAt
+    };
+
+    const result = firstValueFrom(service.getTimeline(ticket.id));
+
+    const request = httpTesting.expectOne({
+      method: 'GET',
+      url: `${ticketsUrl}/${ticket.id}/timeline`
+    });
+    request.flush([event]);
+
+    expect(await result).toEqual([event]);
+  });
+
   it('should create a ticket with the supplied payload', async () => {
     const payload: CreateTicketRequestDto = {
       title: ticket.title,
@@ -127,34 +158,155 @@ describe('TicketService', () => {
     expect(await result).toEqual(ticket);
   });
 
-  it('should update only supplied fields with RowVersion', async () => {
+  it('sends the supplied status change with the original RowVersion and returns the updated snapshot', async () => {
     const payload: UpdateTicketRequestDto = {
-      status: 'Open',
+      status: 'InProgress',
       rowVersion: ticket.rowVersion
     };
 
     const updatedTicket: TicketDetailDto = {
       ...ticket,
-      status: 'Open',
+      status: 'InProgress',
       rowVersion: 'AAAAAAAAB9Q='
     };
 
     const result = firstValueFrom(
-      service.update(1, payload)
+      service.update(ticket.id, payload)
     );
 
     const request = httpTesting.expectOne({
       method: 'PATCH',
-      url: `${ticketsUrl}/1`
+      url: `${ticketsUrl}/${ticket.id}`
     });
 
-    expect(request.request.body).toEqual(payload);
+    expect(request.request.body).toStrictEqual({
+      status: 'InProgress',
+      rowVersion: ticket.rowVersion
+    });
 
     request.flush(updatedTicket);
 
-    expect(await result).toEqual(updatedTicket);
+    expect(await result).toStrictEqual(updatedTicket);
+  });
+  describe('handover', () => {
+  const payload: HandoverTicketRequestDto = {
+    toUserId: 'manager-id',
+    reason: 'Transfer for further investigation.',
+    rowVersion: ticket.rowVersion
+  };
+
+  const handoverUrl = `${ticketsUrl}/${ticket.id}/handover`;
+
+  it('submits the handover request and returns the complete updated ticket snapshot', async () => {
+    const original: TicketDetailDto = {
+      ...ticket,
+      status: 'InProgress',
+      assignedToId: 'agent-id',
+      assignedToName: 'Demo Agent',
+      handoverCount: 1
+    };
+
+    const updatedTicket: TicketDetailDto = {
+      ...original,
+      assignedToId: payload.toUserId,
+      assignedToName: 'Demo Manager',
+      updatedAt: '2026-12-01T08:00:00Z',
+      handoverCount: 2,
+      rowVersion: 'AAAAAAAAB9Q='
+    };
+
+    const response: TicketHandoverDto = {
+      id: 12,
+      fromUserId: original.assignedToId,
+      fromUserName: original.assignedToName,
+      toUserId: payload.toUserId,
+      toUserName: 'Demo Manager',
+      performedByUserId: 'agent-id',
+      performedByUserName: 'Demo Agent',
+      reason: payload.reason,
+      occurredAt: '2026-12-01T08:00:00Z',
+      ticket: updatedTicket
+    };
+
+    const result = firstValueFrom(
+      service.handover(original.id, payload)
+    );
+
+    const request = httpTesting.expectOne({
+      method: 'POST',
+      url: handoverUrl
+    });
+
+    expect(request.request.body).toStrictEqual({
+      toUserId: 'manager-id',
+      reason: 'Transfer for further investigation.',
+      rowVersion: original.rowVersion
+    });
+
+    request.flush(response);
+
+    expect(await result).toStrictEqual(response);
   });
 
+  it.each([
+    { status: 400, statusText: 'Bad Request' },
+    { status: 403, statusText: 'Forbidden' },
+    { status: 409, statusText: 'Conflict' }
+  ])(
+    'propagates HTTP $status without retrying the handover',
+    async ({ status, statusText }) => {
+      const result = firstValueFrom(
+        service.handover(ticket.id, payload)
+      );
+
+      const problem = {
+        status,
+        title: statusText,
+        detail: 'The handover request was rejected.'
+      };
+
+      const assertion = expect(result).rejects.toMatchObject({
+        status,
+        error: problem
+      });
+
+      const request = httpTesting.expectOne({
+        method: 'POST',
+        url: handoverUrl
+      });
+
+      request.flush(problem, {
+        status,
+        statusText
+      });
+
+      await assertion;
+
+      httpTesting.expectNone(handoverUrl);
+    }
+  );
+
+  it('propagates a network failure without repeating the handover request', async () => {
+    const result = firstValueFrom(
+      service.handover(ticket.id, payload)
+    );
+
+    const assertion = expect(result).rejects.toMatchObject({
+      status: 0
+    });
+
+    const request = httpTesting.expectOne({
+      method: 'POST',
+      url: handoverUrl
+    });
+
+    request.error(new ProgressEvent('error'));
+
+    await assertion;
+
+    httpTesting.expectNone(handoverUrl);
+  });
+});
   it('should retrieve category and priority lookups', async () => {
     const lookups: LookupsResponseDto = {
       categories: [{ id: 2, name: 'Technical' }],

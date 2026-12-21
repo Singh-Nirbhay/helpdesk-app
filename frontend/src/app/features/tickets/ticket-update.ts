@@ -1,8 +1,9 @@
-import type {
-  TicketDetailDto,
-  TicketStatus,
-  UpdateTicketRequestDto
+import {
+  TICKET_STATUSES,
+  type TicketDetailDto,
+  type UpdateTicketRequestDto
 } from './models/ticket.models';
+
 import type { TicketEditPermissions } from './ticket.permissions';
 
 export interface TicketEditValues {
@@ -10,16 +11,36 @@ export interface TicketEditValues {
   description: string;
   categoryId: number;
   priorityId: number;
-  status: TicketStatus;
-  assignedToId: string | null;
 }
+
+type MetadataUpdatePayload = Omit<UpdateTicketRequestDto, 'status'>;
+
+export type TicketUpdateResult =
+  | { kind: 'ready'; payload: MetadataUpdatePayload }
+  | { kind: 'unchanged' }
+  | { kind: 'rejected'; reason: 'ticket-not-editable' };
 
 export function buildTicketUpdate(
   original: TicketDetailDto,
   values: TicketEditValues,
   permissions: TicketEditPermissions
-): UpdateTicketRequestDto | null {
-  const payload: UpdateTicketRequestDto = {
+): TicketUpdateResult {
+  const isEditableStatus =
+    TICKET_STATUSES.includes(original.status) &&
+    original.status !== 'Closed';
+
+  const hasEditPermission =
+    permissions.content ||
+    permissions.classification;
+
+  if (!isEditableStatus || !hasEditPermission) {
+    return {
+      kind: 'rejected',
+      reason: 'ticket-not-editable'
+    };
+  }
+
+  const payload: MetadataUpdatePayload = {
     rowVersion: original.rowVersion
   };
 
@@ -46,17 +67,7 @@ export function buildTicketUpdate(
     }
   }
 
-  if (permissions.workflow) {
-    if (values.status !== original.status) {
-      payload.status = values.status;
-    }
-
-    // The API treats null as no change; unassignment is not supported.
-    if (values.assignedToId !== null &&
-        values.assignedToId !== original.assignedToId) {
-      payload.assignedToId = values.assignedToId;
-    }
-  }
-
-  return Object.keys(payload).length === 1 ? null : payload;
+  return Object.keys(payload).length === 1
+    ? { kind: 'unchanged' }
+    : { kind: 'ready', payload };
 }

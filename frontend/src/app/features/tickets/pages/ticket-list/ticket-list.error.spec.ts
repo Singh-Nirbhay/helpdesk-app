@@ -8,7 +8,7 @@ import {
   provideHttpClientTesting
 } from '@angular/common/http/testing';
 
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 
 import {
   TestBed,
@@ -43,7 +43,8 @@ import {
 } from '../../../../core/interceptors/error.interceptor';
 
 import type {
-  AppRole
+  AuthenticatedSessionContext,
+  AuthResponse
 } from '../../../../core/models/auth.models';
 
 import type {
@@ -64,7 +65,9 @@ const ticket: TicketListItemDto = {
   createdByName: 'Test Customer',
   assignedToName: null,
   createdAt: '2026-12-01T10:00:00Z',
-  updatedAt: '2026-12-01T10:00:00Z'
+  updatedAt: '2026-12-01T10:00:00Z',
+  closureType: null,
+  handoverCount: 0
 };
 
 describe('TicketList error ownership', () => {
@@ -73,6 +76,22 @@ describe('TicketList error ownership', () => {
   let notifications: NotificationService;
 
   const logout = vi.fn();
+  const session = signal<AuthResponse | null>(null);
+  const sessionContext = computed<AuthenticatedSessionContext | null>(() => {
+    const active = session();
+    return active ? Object.freeze({ userId: active.userId, role: active.role }) : null;
+  });
+
+  function signIn(userId = 'customer-1'): void {
+    session.set({
+      userId,
+      role: 'Customer',
+      accessToken: 'test-token-' + userId,
+      expiresAtUtc: '2099-01-01T00:00:00Z',
+      email: userId + '@example.test',
+      fullName: userId
+    });
+  }
 
   function element(): HTMLElement {
     return fixture.nativeElement;
@@ -122,7 +141,11 @@ describe('TicketList error ownership', () => {
 
   beforeEach(async () => {
     logout.mockReset();
-    logout.mockResolvedValue(true);
+    signIn();
+    logout.mockImplementation(async () => {
+      session.set(null);
+      return true;
+    });
 
     await TestBed.configureTestingModule({
       imports: [TicketList],
@@ -133,12 +156,11 @@ describe('TicketList error ownership', () => {
         {
           provide: AuthService,
           useValue: {
-            session: signal({
-              accessToken: 'test-token'
-            }),
-            userRole: signal<AppRole | null>('Customer'),
-            isAuthenticated: signal(true),
-            getToken: () => 'test-token',
+            session,
+            sessionContext,
+            isCurrentSession: (context: AuthenticatedSessionContext | null) =>
+              context !== null && context === sessionContext(),
+            getToken: () => session()?.accessToken ?? null,
             logout
           }
         },
@@ -230,7 +252,10 @@ describe('TicketList error ownership', () => {
 
     expect(notifications.notification()).toBeNull();
     expect(localError()).toBeNull();
-    expect(recoveryPanel()).not.toBeNull();
+    expect(recoveryPanel()).toBeNull();
+    expect(element().querySelector('.ticket-list-session-unavailable')).not.toBeNull();
+    expect(element().querySelector('tbody tr')).toBeNull();
+    httpTesting.expectNone(ticketsUrl);
   });
 
   it.each([
@@ -342,4 +367,36 @@ describe('TicketList error ownership', () => {
     expect(recoveryPanel()).toBeNull();
     expect(localError()).toBeNull();
   });
+
+  it.each([401, 500])(
+    'does not apply an obsolete session error (%i) to the new ticket list',
+    async status => {
+      const oldRequest = httpTesting.expectOne(ticketsUrl);
+      signIn('customer-2');
+
+      // Deliver the old response before the session observable switches.
+      oldRequest.flush({ detail: 'Obsolete failure' }, {
+        status,
+        statusText: 'Request failed'
+      });
+
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(logout).not.toHaveBeenCalled();
+      expect(notifications.notification()).toBeNull();
+      expect(localError()).toBeNull();
+      expect(recoveryPanel()).toBeNull();
+
+      const freshRequest = httpTesting.expectOne(ticketsUrl);
+      expect(freshRequest.request.headers.get('Authorization'))
+        .toBe('Bearer test-token-customer-2');
+
+      freshRequest.flush([{ ...ticket, id: 2, ticketNumber: 'HD-0002' }]);
+      fixture.detectChanges();
+
+      expect(element().textContent).toContain('HD-0002');
+      expect(element().textContent).not.toContain('HD-0001');
+    }
+  );
 });

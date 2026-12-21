@@ -1,19 +1,21 @@
-<section class="auth-page">
-  <div class="auth-card">
+<section class="auth-page" aria-labelledby="login-heading">
+  <div class="auth-card surface-card">
 
     <header class="auth-header">
-      <h1>Sign in</h1>
+      <h1 id="login-heading">Welcome back</h1>
       <p>Sign in to your HelpDesk account.</p>
     </header>
 
     @if (errorMessage(); as message) {
     <div id="login-form-error"
-         class="form-error"
-         role="alert">
+         class="form-error notice"
+         data-tone="error"
+         role="alert"
+         [appRevealNotice]="message">
       {{ message }}
     </div>
     }
-    
+
 
     <form [formGroup]="form"
           (ngSubmit)="submit()"
@@ -37,7 +39,7 @@
           "
                aria-describedby="login-email-error" />
 
-        <div id="login-email-error">
+        <div id="login-email-error" class="field-error">
           @if (form.controls.email.touched && form.controls.email.invalid) {
           @if (form.controls.email.getError('serverError'); as message) {
           <p id="login-email-server-error"
@@ -75,7 +77,7 @@
           "
                aria-describedby="login-password-error" />
 
-        <div id="login-password-error">
+        <div id="login-password-error" class="field-error">
           @if (form.controls.password.touched && form.controls.password.invalid) {
           @if (form.controls.password.getError('serverError'); as message) {
           <p id="login-password-server-error"
@@ -93,7 +95,7 @@
       </div>
 
       <button type="submit"
-              class="submit-button"
+              class="submit-button primary-button"
               [disabled]="isSubmitting()">
         @if (isSubmitting()) {
         Signing in...

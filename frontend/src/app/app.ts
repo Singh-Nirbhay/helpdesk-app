@@ -16,15 +16,16 @@ import {
 } from '@angular/router';
 
 import { AuthService } from './core/services/auth.service';
-
+import { RevealNoticeDirective } from './shared/directives/reveal-notice.directive';
 @Component({
   selector: 'app-root',
   standalone: true,
   imports: [
-    RouterOutlet,
-    RouterLink,
-    RouterLinkActive
-  ],
+  RouterOutlet,
+  RouterLink,
+  RouterLinkActive,
+  RevealNoticeDirective
+],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush

@@ -9,7 +9,7 @@ import {
 import type { OnInit } from '@angular/core';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-
+import { RevealNoticeDirective } from '../../shared/directives/reveal-notice.directive';
 import { AuthService } from '../../core/services/auth.service';
 
 import type {
@@ -40,6 +40,7 @@ type ProfileState =
 @Component({
   selector: 'app-dashboard',
   standalone: true,
+  imports: [RevealNoticeDirective],
   templateUrl: './dashboard.component.html',
   styleUrl: './dashboard.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush

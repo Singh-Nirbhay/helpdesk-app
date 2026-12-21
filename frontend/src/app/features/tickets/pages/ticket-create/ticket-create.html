@@ -14,7 +14,11 @@
 
   @if (submission.kind === 'created') {
 
-  <div class="state-panel" role="status">
+  <div class="state-panel notice"
+       data-tone="success"
+       role="status"
+       [appRevealNotice]="submission"
+       noticeRevealPriority="status">
     <h2>Ticket created successfully</h2>
 
     <a [routerLink]="['/tickets', submission.ticketId]"
@@ -28,13 +32,18 @@
   @switch (lookup.kind) {
 
   @case ('loading') {
-  <div class="state-panel" role="status">
+  <div class="state-panel notice"
+       data-tone="info"
+       role="status">
     Loading categories and priorities...
   </div>
   }
 
   @case ('error') {
-  <div class="state-panel error-panel ticket-create-lookup-error" role="alert">
+  <div class="state-panel error-panel ticket-create-lookup-error notice"
+       data-tone="error"
+       role="alert"
+       [appRevealNotice]="lookup">
     <p>{{ lookup.message }}</p>
 
     <button type="button"
@@ -46,8 +55,10 @@
   }
 
   @case ('unavailable') {
-  <div class="ticket-create-lookup-recovery recovery-panel"
-       role="status">
+  <div class="ticket-create-lookup-recovery recovery-panel notice"
+       data-tone="info"
+       role="status"
+       [appRevealNotice]="lookup">
 
     <p>Ticket options are not currently loaded.</p>
 
@@ -62,48 +73,59 @@
 
   @case ('ready') {
 
-  <form class="ticket-form"
+  <form class="ticket-form surface-card"
         [formGroup]="form"
         (ngSubmit)="submit()"
         [attr.aria-busy]="isSaving()"
         novalidate>
 
+    <header class="form-heading">
+      <h2>Ticket details</h2>
+      <p>All fields are required.</p>
+    </header>
+
     @if (submission.kind === 'error') {
     <div id="ticket-create-form-error"
-         class="submission-error"
-         role="alert">
+         class="submission-error notice"
+         data-tone="error"
+         role="alert"
+         [appRevealNotice]="submission">
       {{ submission.message }}
     </div>
     }
 
     @if (submission.kind === 'uncertain') {
+    <div [appRevealNotice]="submission">
 
-    @if (submission.message; as message) {
-    <div id="ticket-create-form-error"
-         class="submission-error"
-         role="alert">
-      {{ message }}
-    </div>
-    }
+      @if (submission.message; as message) {
+      <div id="ticket-create-form-error"
+           class="submission-error notice"
+           data-tone="error"
+           role="alert">
+        {{ message }}
+      </div>
+      }
 
-    <div class="ticket-create-submission-recovery recovery-panel"
-         role="status">
+      <div class="ticket-create-submission-recovery recovery-panel notice"
+           data-tone="warning"
+           role="status">
 
-      <p>
-        Check your ticket list to confirm whether this
-        ticket was created before submitting another request.
-      </p>
+        <p>
+          Check your ticket list to confirm whether this
+          ticket was created before submitting another request.
+        </p>
 
-      <p class="recovery-hint">
-        Opening the ticket list will leave this form
-        and discard the current draft.
-      </p>
+        <p class="recovery-hint">
+          Opening the ticket list will leave this form
+          and discard the current draft.
+        </p>
 
-      <a routerLink="/tickets"
-         class="secondary-button">
-        Check Tickets
-      </a>
+        <a routerLink="/tickets"
+           class="secondary-button">
+          Check Tickets
+        </a>
 
+      </div>
     </div>
     }
 

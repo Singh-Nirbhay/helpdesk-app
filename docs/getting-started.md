@@ -9,9 +9,9 @@ Use PowerShell on Windows for the commands below. Install the following before s
 | Tool | Requirement / tested version |
 | --- | --- |
 | .NET SDK | 10.0 (tested: 10.0.404; runtime 10.0.15) |
-| Node.js | Supported Node 22.x, at least 22.12.0 (tested: 22.13.1) |
+| Node.js | Supported Node 22.x, at least 22.12.0 (retained baseline tested: 22.24.0 on December 12) |
 | npm | 11.21.3 (project package-manager version) |
-| Angular CLI | 21.2.31 via the local project dependencies |
+| Angular CLI | Angular 21 via the committed lockfile (retained baseline: 21.2.33 on December 12) |
 | Docker Desktop | Running Linux containers, with Docker Compose v2 |
 | EF Core CLI | `dotnet-ef` 10.0.15, matching the project's EF Core packages |
 
@@ -103,6 +103,8 @@ The non-secret defaults in `appsettings.json` are `Jwt:Issuer = HelpDesk.Api`, `
 User Secrets are for local development, not a production secret vault. `TrustServerCertificate=True` is a local SQL Server convenience, not a production TLS configuration.
 
 ### Apply database migrations and trust HTTPS
+
+For an existing foundation database, create and verify a SQL Server backup before applying the workflow/history migration. It converts legacy Pending and Resolved tickets to InProgress and cannot be reversed automatically. Restore a verified backup if recovery is needed; do not delete the development volume to perform the upgrade.
 
 Still in `backend/HelpDesk.Api`, run:
 

@@ -1,3 +1,387 @@
+
+
+/*  Design tokens */
+
+:root {
+  color-scheme: light;
+  /* Foundation colors */
+  --color-canvas: #f7f6f2;
+  --color-paper: #fffefb;
+  --color-text: #252823;
+  --color-text-secondary: #5d6258;
+  --color-text-muted: #6c7065;
+  /* Brand and interaction colors */
+  --color-primary: #304a36;
+  --color-primary-hover: #253d2b;
+  --color-on-primary: #ffffff;
+  --color-primary-subtle: #e9efe3;
+  --color-focus: var(--color-primary);
+  /* Borders and control states */
+  --color-border: #deded5;
+  --color-control-border: #85887b;
+  --color-disabled-bg: #ebede6;
+  --color-disabled-text: #5d6258;
+  /* Semantic colors */
+  --color-neutral-bg: #ebede6;
+  --color-neutral-text: #53584d;
+  --color-progress-bg: #e9efe3;
+  --color-progress-text: #425c3d;
+  --color-success-bg: #e4f1e7;
+  --color-success-text: #246044;
+  --color-warning-bg: #faebd6;
+  --color-warning-text: #8a4f16;
+  --color-medium-bg: #f5e8db;
+  --color-medium-text: #7b4d2c;
+  --color-danger-bg: #fbe9e5;
+  --color-danger-text: #942e26;
+  /* Typography */
+  --font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-body: 0.875rem;
+  --font-size-card: 1rem;
+  --font-size-section: 1.25rem;
+  --font-size-page: 1.75rem;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --line-height-body: 1.5;
+  --line-height-heading: 1.25;
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-7: 1.75rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  /* Shape and elevation */
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+  --shadow-surface: 0 1px 3px rgb(37 40 35 / 5%);
+  /* Layout */
+  --content-max-width: 1120px;
+  --header-min-height: 56px;
+  --control-min-height: 44px;
+  --page-gutter: var(--space-6);
+  --page-padding-top: var(--space-7);
+  --page-padding-bottom: var(--space-12);
+  --workspace-gap: var(--space-6);
+  /* Keyboard focus */
+  --focus-width: 2px;
+  --focus-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  :root {
+    --page-gutter: var(--space-4);
+  }
+}
+
+
+/* 2. Document foundation */
+
+
+@media (min-width: 960px) and (min-height: 600px) {
+  html {
+    scroll-padding-block-start: max(72px, 5rem);
+  }
+}
+
 body {
   margin: 0;
+  min-height: 100vh;
+  background-color: var(--color-canvas);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--line-height-body);
+  accent-color: var(--color-primary);
+}
+
+:where(a) {
+  color: var(--color-primary);
+  text-underline-offset: 0.15em;
+}
+
+:where(a:hover) {
+  color: var(--color-primary-hover);
+}
+
+
+/* 3. Keyboard accessibility */
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+
+
+/* 4. Utilities */
+
+:where(.tabular) {
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* 5. Surface cards */
+
+:where(.surface-card) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background-color: var(--color-paper);
+  box-shadow: var(--shadow-surface);
+}
+
+
+/* 6. Buttons */
+
+:where(.primary-button, .secondary-button) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-min-height);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-heading);
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+:where(.primary-button) {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+:where(.primary-button:hover:not(:disabled)) {
+  background-color: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+  color: var(--color-on-primary);
+}
+
+:where(.secondary-button) {
+  background-color: var(--color-paper);
+  border-color: var(--color-control-border);
+  color: var(--color-text);
+}
+
+:where(.secondary-button:hover:not(:disabled)) {
+  background-color: var(--color-primary-subtle);
+  border-color: var(--color-control-border);
+  color: var(--color-text);
+}
+
+:where(.primary-button:disabled, .secondary-button:disabled) {
+  background-color: var(--color-disabled-bg);
+  border-color: var(--color-border);
+  color: var(--color-disabled-text);
+  cursor: not-allowed;
+}
+
+
+/* 7. Semantic badges */
+
+:where(.badge) {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-neutral-bg);
+  color: var(--color-neutral-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-body);
+  white-space: nowrap;
+}
+
+/* Ticket status */
+
+:where( .badge[data-status='New'],
+  .badge[data-status='Closed'] ) {
+  background-color: var(--color-neutral-bg);
+  color: var(--color-neutral-text);
+}
+
+:where(.badge[data-status='InProgress']) {
+  background-color: var(--color-progress-bg);
+  color: var(--color-progress-text);
+}
+
+:where(.badge[data-status='Resolved']) {
+  background-color: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+:where(.badge[data-status='Reopened']) {
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+/* Ticket priority */
+
+:where(.badge[data-priority='Low']) {
+  background-color: var(--color-neutral-bg);
+  color: var(--color-neutral-text);
+}
+
+:where(.badge[data-priority='Medium']) {
+  background-color: var(--color-medium-bg);
+  color: var(--color-medium-text);
+}
+
+:where(.badge[data-priority='High']) {
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+:where(.badge[data-priority='Critical']) {
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+
+/* 8. Notices and feedback */
+
+:where(.notice) {
+  --notice-bg: var(--color-neutral-bg);
+  --notice-text: var(--color-neutral-text);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background-color: var(--notice-bg);
+  color: var(--notice-text);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  overflow-wrap: anywhere;
+}
+
+:where(.notice[data-tone='info']) {
+  --notice-bg: var(--color-neutral-bg);
+  --notice-text: var(--color-neutral-text);
+}
+
+:where(.notice[data-tone='success']) {
+  --notice-bg: var(--color-success-bg);
+  --notice-text: var(--color-success-text);
+}
+
+:where(.notice[data-tone='warning']) {
+  --notice-bg: var(--color-warning-bg);
+  --notice-text: var(--color-warning-text);
+}
+
+:where(.notice[data-tone='error']) {
+  --notice-bg: var(--color-danger-bg);
+  --notice-text: var(--color-danger-text);
+}
+
+
+/* 9. Form fields */
+
+:where(.form-field) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+:where(.form-field > label) {
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+/*
+ * Restrict shared control styling to text-entry fields.
+ * Checkboxes, radio buttons and other specialized inputs
+ * retain their native behavior.
+ */
+
+:where( .form-field > input:not([type]), .form-field > input[type='text'],
+  .form-field > input[type='email'],
+  .form-field > input[type='password'],
+  .form-field > input[type='search'],
+  .form-field > input[type='number'],
+  .form-field > input[type='tel'],
+  .form-field > input[type='url'],
+  .form-field > select,
+  .form-field > textarea ) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-min-height);
+  padding: var(--space-3);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background-color: var(--color-paper);
+  color: var(--color-text);
+  font: inherit;
+  line-height: var(--line-height-body);
+
+  &:where(:focus) {
+    border-color: var(--color-focus);
+    outline: var(--focus-width) solid var(--color-focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  &:where([aria-invalid='true']) {
+    border-color: var(--color-danger-text);
+  }
+
+  &:where(:disabled) {
+    background-color: var(--color-disabled-bg);
+    color: var(--color-disabled-text);
+    cursor: not-allowed;
+  }
+
+  &::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+}
+
+:where(.form-field > textarea) {
+  min-height: 120px;
+  resize: vertical;
+}
+
+:where(.field-error, .field-hint, .field-help) {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
+  overflow-wrap: anywhere;
+}
+
+:where(.field-error) {
+  color: var(--color-danger-text);
+}
+
+:where(.field-hint, .field-help) {
+  color: var(--color-text-secondary);
+}
+
+
+/* 10. Responsive primitives */
+
+@media (max-width: 600px) {
+  :where(.surface-card) {
+    padding: var(--space-4);
+  }
 }

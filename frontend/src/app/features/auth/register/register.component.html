@@ -1,15 +1,19 @@
-<section class="auth-page">
-  <div class="auth-card">
+<section class="auth-page auth-page--register"
+         aria-labelledby="register-heading">
+
+  <div class="auth-card surface-card">
 
     <header class="auth-header">
-      <h1>Create an account</h1>
-      <p>Register to access the HelpDesk application.</p>
+      <h1 id="register-heading">Create an account</h1>
+      <p>Get started with HelpDesk.</p>
     </header>
 
     @if (errorMessage(); as message) {
     <div id="register-form-error"
-         class="form-error"
-         role="alert">
+         class="form-error notice"
+         data-tone="error"
+         role="alert"
+         [appRevealNotice]="message">
       {{ message }}
     </div>
     }
@@ -176,10 +180,47 @@
 
       </div>
 
+
+      <!-- Confirm password -->
+
+      <div class="form-field">
+
+        <label for="register-confirm-password">
+          Confirm password
+        </label>
+
+        <input id="register-confirm-password"
+               type="password"
+               formControlName="confirmPassword"
+               autocomplete="new-password"
+               placeholder="Re-enter your password"
+               required
+               [readOnly]="isSubmitting()"
+               [attr.aria-invalid]="shouldShowConfirmPasswordError()"
+               aria-describedby="register-confirm-password-error" />
+
+        <div id="register-confirm-password-error"
+             class="field-error">
+
+          @if (shouldShowConfirmPasswordError()) {
+
+          @if (form.controls.confirmPassword.hasError('required')) {
+          <p>Please confirm your password.</p>
+          } @else if (form.hasError('passwordMismatch')) {
+          <p>Passwords do not match.</p>
+          }
+
+          }
+
+        </div>
+
+      </div>
+
+
       <!-- Submit -->
 
       <button type="submit"
-              class="submit-button"
+              class="submit-button primary-button"
               [disabled]="isSubmitting()">
         @if (isSubmitting()) {
         Creating account...

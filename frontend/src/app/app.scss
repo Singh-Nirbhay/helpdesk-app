@@ -1,157 +1,176 @@
+
+/* Application layout */
+
 :host {
   display: block;
   min-height: 100dvh;
-  font-family: system-ui, sans-serif;
 }
 
 .app-shell {
-  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #f8fafc;
+  min-height: 100dvh;
+  background-color: var(--color-canvas);
 }
+
+
+/* Application header */
 
 .app-header {
+  background-color: var(--color-paper);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.app-header-inner {
   box-sizing: border-box;
-  min-height: 72px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 12px 24px;
-  background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: var(--content-max-width);
+  min-height: var(--header-min-height);
+  margin-inline: auto;
+  padding: var(--space-1) var(--page-gutter);
 }
+
+
+/* Brand identity */
 
 .app-brand {
-  color: #0f172a;
-  font-size: 18px;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.account-section {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 20px;
-}
+  flex-shrink: 0;
+  gap: var(--space-2);
+  min-height: var(--control-min-height);
+  color: var(--color-text);
+  font-size: var(--font-size-card);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
 
-.account-details {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-wrap: anywhere;
-}
-
-.account-name {
-  color: #0f172a;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.account-role {
-  color: #475569;
-  font-size: 12px;
-}
-
-.logout-button {
-  min-height: 40px;
-  padding: 8px 16px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #ffffff;
-  color: #334155;
-  font: inherit;
-  cursor: pointer;
-}
-
-  .logout-button:hover {
-    background: #f1f5f9;
-  }
-
-.login-link,
-.shell-error a {
-  color: #1d4ed8;
-  font-weight: 600;
-}
-
-  .app-brand:focus-visible,
-  .login-link:focus-visible,
-  .logout-button:focus-visible,
-  .shell-error a:focus-visible {
-    outline: 2px solid #2563eb;
-    outline-offset: 3px;
-  }
-
-.app-content {
-  flex: 1;
-  min-width: 0;
-}
-
-.shell-error {
-  padding: 12px 24px;
-  background: #fef2f2;
-  color: #991b1b;
-}
-
-@media (max-width: 600px) {
-  .app-header {
-    padding: 12px 16px;
-  }
-
-  .account-section {
-    gap: 12px;
-  }
-
-  .app-brand {
-    font-size: 16px;
+  &:hover {
+    color: var(--color-primary);
   }
 }
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-control);
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+
+  svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+
+/* Main navigation */
 
 .app-navigation {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
 
   a {
-    padding: 0.5rem 0.75rem;
-    border-radius: 6px;
-    color: inherit;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--control-min-height);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    color: var(--color-text-secondary);
+    font-weight: var(--font-weight-medium);
     text-decoration: none;
-    font-weight: 500;
 
     &:hover {
-      background-color: rgba(128, 128, 128, 0.1);
+      background-color: var(--color-neutral-bg);
+      color: var(--color-text);
     }
 
     &.active {
-      color: #2563eb;
-      background-color: #eff6ff;
-    }
-
-    &:focus-visible {
-      outline: 2px solid #2563eb;
-      outline-offset: 2px;
+      background-color: var(--color-primary-subtle);
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+      font-weight: var(--font-weight-semibold);
     }
   }
 }
 
 
+/* Authenticated account */
+
+.account-section {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.account-details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.account-name {
+  max-width: 100%;
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-heading);
+  overflow-wrap: anywhere;
+}
+
+.account-role {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-heading);
+}
+
+.logout-button {
+  flex-shrink: 0;
+}
+
+.login-link {
+  margin-inline-start: auto;
+}
+
+
+/* Global notifications */
+
+.shell-feedback {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--content-max-width);
+  margin-inline: auto;
+  padding-inline: var(--page-gutter);
+}
+
+.global-error-banner,
+.shell-error {
+  margin-block-start: var(--space-4);
+  border-inline-start: 4px solid var(--color-danger-text);
+}
+
 .global-error-banner {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin: 1rem;
-  padding: 1rem;
-  border: 1px solid #fecaca;
-  border-inline-start: 4px solid #dc2626;
-  border-radius: 8px;
-  background-color: #fef2f2;
-  color: #991b1b;
+  gap: var(--space-4);
 }
 
 .global-error-content {
@@ -161,16 +180,13 @@
 
 .global-error-message {
   margin: 0;
-  font-size: 0.875rem;
-  font-weight: 500;
-  line-height: 1.5;
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 
 .global-error-trace {
-  margin: 0.5rem 0 0;
-  font-size: 0.75rem;
-  line-height: 1.5;
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-xs);
   overflow-wrap: anywhere;
 
   code {
@@ -182,32 +198,111 @@
 
 .notification-dismiss {
   flex-shrink: 0;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid #fecaca;
-  border-radius: 6px;
-  background-color: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  cursor: pointer;
+}
 
-  &:hover {
-    background-color: #fee2e2;
-  }
-
-  &:focus-visible {
-    outline: 2px solid #991b1b;
-    outline-offset: 3px;
+.shell-error {
+  a {
+    color: var(--color-danger-text);
+    font-weight: var(--font-weight-semibold);
+    text-decoration: underline;
   }
 }
 
+
+/* Main content boundary */
+
+.app-content {
+  box-sizing: border-box;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  max-width: var(--content-max-width);
+  margin-inline: auto;
+
+  &:focus-visible {
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+}
+
+
+/* Keyboard navigation */
+
+.skip-link {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: var(--space-2);
+  inset-inline-start: var(--page-gutter);
+
+  &:not(:focus) {
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+
+/* Desktop layout */
+
+@media (min-width: 960px) {
+  .app-header-inner {
+    flex-wrap: nowrap;
+  }
+
+  .account-section {
+    flex: 0 1 22rem;
+  }
+
+  .account-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+
+/* Keep the header visible on sufficiently large screens. */
+
+@media (min-width: 960px) and (min-height: 600px) {
+  .app-header {
+    position: sticky;
+    z-index: 20;
+    inset-block-start: 0;
+  }
+}
+
+
+/* Mobile layout */
+
 @media (max-width: 600px) {
+  .app-header-inner {
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+  }
+
+  .app-navigation {
+    flex-basis: 100%;
+
+    a {
+      flex: 1;
+    }
+  }
+
+  .account-section {
+    width: 100%;
+    margin-inline-start: 0;
+    padding-block-start: var(--space-2);
+    border-top: 1px solid var(--color-border);
+  }
+
   .global-error-banner {
     flex-wrap: wrap;
-    gap: 0.75rem;
-    margin: 0.75rem;
-    padding: 0.875rem;
+    gap: var(--space-3);
+    padding: var(--space-3);
   }
 
   .global-error-content {

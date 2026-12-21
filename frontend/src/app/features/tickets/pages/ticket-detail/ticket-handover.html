@@ -1,0 +1,59 @@
+@let options = recipients();
+<section class="surface-card" aria-labelledby="handover-title">
+  <h2 id="handover-title">{{ ticket().assignedToId === null ? 'Assign ticket' : 'Hand over ticket' }}</h2>
+  <p>Current assignee: {{ ticket().assignedToName ?? 'Unassigned' }}</p>
+
+  @if (options.kind === 'loading') {
+    <p role="status">Loading eligible staff…</p>
+  } @else if (options.kind === 'failed') {
+    <div class="notice" data-tone="error" [appRevealNotice]="options">
+      <p role="alert">Unable to load eligible staff.</p>
+      <button type="button" class="secondary-button" (click)="loadRecipients()">Retry</button>
+    </div>
+  } @else if (options.users.length === 0) {
+    <p class="notice" role="status" [appRevealNotice]="options">No other eligible staff are available.</p>
+  } @else {
+    <form [formGroup]="form" (ngSubmit)="submit()" [attr.aria-busy]="pending()" novalidate>
+      @if (failure(); as message) {
+        <p class="notice" data-tone="error" role="alert" [appRevealNotice]="message">{{ message }}</p>
+      }
+      <fieldset [disabled]="locked()">
+        <div class="form-field">
+          <label for="handover-recipient">Assign to *</label>
+          <select id="handover-recipient" formControlName="toUserId" required
+                  aria-describedby="recipient-error"
+                  [attr.aria-invalid]="form.controls.toUserId.touched && form.controls.toUserId.invalid">
+            <option value="">Select a staff member</option>
+            @for (user of options.users; track user.id) {
+              <option [value]="user.id">{{ user.name }}</option>
+            }
+          </select>
+          <div id="recipient-error" class="field-error" aria-live="polite">
+            @if (form.controls.toUserId.touched && form.controls.toUserId.invalid) {
+              Select an eligible recipient.
+            }
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="handover-reason">Reason *</label>
+          <textarea id="handover-reason" formControlName="reason" rows="3" maxlength="500" required
+                    aria-describedby="reason-help reason-error"
+                    [attr.aria-invalid]="form.controls.reason.touched && form.controls.reason.invalid"></textarea>
+          <span class="field-hint" id="reason-help">Explain why ownership is changing. Staff can see this in the ticket history. Maximum 500 characters.</span>
+          <div id="reason-error" class="field-error" aria-live="polite">
+            @if (form.controls.reason.touched && form.controls.reason.invalid) {
+              Enter a reason of up to 500 characters.
+            }
+          </div>
+        </div>
+        <button type="submit" class="primary-button">
+          {{ pending() ? 'Submitting…' : ticket().assignedToId === null ? 'Confirm assignment' : 'Confirm handover' }}
+        </button>
+      </fieldset>
+    </form>
+  }
+
+  @if (!locked()) {
+    <button type="button" class="secondary-button" (click)="cancelled.emit()">Cancel</button>
+  }
+</section>

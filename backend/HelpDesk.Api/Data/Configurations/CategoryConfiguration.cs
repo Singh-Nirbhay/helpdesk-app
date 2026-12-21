@@ -19,10 +19,36 @@ public class CategoryConfiguration
             .IsUnique();
 
         builder.HasData(
-         new Category { Id = 1, Name = "General", IsActive = true },
-         new Category { Id = 2, Name = "Technical", IsActive = true },
-         new Category { Id = 3, Name = "Billing", IsActive = true },
-         new Category { Id = 4, Name = "Access", IsActive = true }
-     );
+            new Category
+            {
+                Id = 1,
+                Name = "General",
+                IsActive = true
+            },
+            new Category
+            {
+                Id = 2,
+                Name = "Technical",
+                IsActive = true
+            },
+            new Category
+            {
+                Id = 3,
+                Name = "Billing",
+                IsActive = true
+            },
+            new Category
+            {
+                Id = 4,
+                Name = "Access",
+                IsActive = true
+            },
+            new Category
+            {
+                Id = 5,
+                Name = "Network",
+                IsActive = true
+            }
+        );
     }
 }

@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Microsoft.Extensions.Hosting;
 
 namespace HelpDesk.Tests.Middleware;
 
@@ -21,11 +22,11 @@ public sealed class GlobalExceptionHandlerTests
     [Fact]
     public async Task Unexpected_exception_returns_generic_problem_details()
     {
-        using var server = CreateServer(
+        using var host = await CreateHostAsync(
             new InvalidOperationException(
                 "Internal database failure"));
 
-        using var client = server.CreateClient();
+        using var client = host.GetTestClient();
 
         using var response = await client.GetAsync("/failure");
 
@@ -62,7 +63,7 @@ public sealed class GlobalExceptionHandlerTests
             "Internal database failure", body);
 
         Assert.False(problem.TryGetProperty(
-    "stackTrace", out _));
+             "stackTrace", out _));
 
         Assert.False(problem.TryGetProperty(
             "exception", out _));
@@ -70,18 +71,17 @@ public sealed class GlobalExceptionHandlerTests
         Assert.DoesNotContain(
             nameof(InvalidOperationException), body);
 
-        Assert.DoesNotContain(
-            "Internal database failure", body);
+        
     }
 
     [Fact]
     public async Task Client_cancellation_is_handled_without_response_body()
     {
-        using var server = CreateServer(
+        using var host = await CreateHostAsync(
             new InvalidOperationException());
 
-        var handler = server.Services
-            .GetRequiredService<IExceptionHandler>();
+        var handler = host.Services
+    .GetRequiredService<IExceptionHandler>();
 
         using var cancellation = new CancellationTokenSource();
         using var responseBody = new MemoryStream();
@@ -112,11 +112,11 @@ public sealed class GlobalExceptionHandlerTests
     [Fact]
     public async Task Cancellation_without_aborted_request_returns_500()
     {
-        using var server = CreateServer(
+        using var host = await CreateHostAsync(
             new OperationCanceledException(
                 "Internal operation cancelled"));
 
-        using var client = server.CreateClient();
+        using var client = host.GetTestClient();
 
         using var response = await client.GetAsync("/failure");
 
@@ -133,11 +133,11 @@ public sealed class GlobalExceptionHandlerTests
     [Fact]
     public async Task Unsupported_content_type_uses_generic_fallback()
     {
-        using var server = CreateServer(
+        using var host = await CreateHostAsync(
             new InvalidOperationException(
                 "Private exception details"));
 
-        using var client = server.CreateClient();
+        using var client = host.GetTestClient();
 
         using var request = new HttpRequestMessage(
             HttpMethod.Get, "/failure");
@@ -163,23 +163,29 @@ public sealed class GlobalExceptionHandlerTests
             "Private exception details", body);
     }
 
-    private static TestServer CreateServer(Exception exception)
+    private static async Task<IHost> CreateHostAsync(
+    Exception exception)
     {
-        return new TestServer(
-            new WebHostBuilder()
-                .UseEnvironment("Testing")
-                .ConfigureServices(services =>
-                {
-                    services.AddProblemDetails();
+        return await new HostBuilder()
+            .UseEnvironment("Testing")
+            .ConfigureWebHost(webBuilder =>
+            {
+                webBuilder
+                    .UseTestServer()
+                    .ConfigureServices(services =>
+                    {
+                        services.AddProblemDetails();
 
-                    services.AddExceptionHandler<
-                        GlobalExceptionHandler>();
-                })
-                .Configure(app =>
-                {
-                    app.UseExceptionHandler();
+                        services.AddExceptionHandler<
+                            GlobalExceptionHandler>();
+                    })
+                    .Configure(app =>
+                    {
+                        app.UseExceptionHandler();
 
-                    app.Run(_ => Task.FromException(exception));
-                }));
+                        app.Run(_ => Task.FromException(exception));
+                    });
+            })
+            .StartAsync();
     }
 }

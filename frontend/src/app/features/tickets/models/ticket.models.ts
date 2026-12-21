@@ -1,17 +1,24 @@
-export type TicketStatus =
-  | 'New'
-  | 'Open'
-  | 'Pending'
-  | 'Resolved'
-  | 'Closed';
 
-export const TICKET_STATUSES: readonly TicketStatus[] = [
+export const TICKET_STATUSES = [
   'New',
-  'Open',
-  'Pending',
+  'InProgress',
   'Resolved',
-  'Closed'
-];
+  'Closed',
+  'Reopened'
+] as const;
+
+export type TicketStatus =
+  typeof TICKET_STATUSES[number];
+
+export type ClosureType =
+  | 'CustomerVerified'
+  | 'ClosedWithoutVerification';
+
+export type TicketAuditEventType =
+  | 'TicketCreated'
+  | 'MetadataChanged'
+  | 'StatusChanged'
+  | 'AssignmentChanged';
 
 export interface TicketListItemDto {
   id: number;
@@ -24,6 +31,8 @@ export interface TicketListItemDto {
   assignedToName: string | null;
   createdAt: string;
   updatedAt: string;
+  closureType: ClosureType | null;
+  handoverCount: number;
 }
 
 export interface TicketDetailDto extends TicketListItemDto {
@@ -48,8 +57,48 @@ export interface UpdateTicketRequestDto {
   categoryId?: number;
   priorityId?: number;
   status?: TicketStatus;
-  assignedToId?: string;
   rowVersion: string;
+}
+
+export interface HandoverTicketRequestDto {
+  toUserId: string;
+  reason: string;
+  rowVersion: string;
+}
+
+export interface TicketHandoverDto {
+  id: number;
+
+  fromUserId: string | null;
+  fromUserName: string | null;
+
+  toUserId: string;
+  toUserName: string;
+
+  performedByUserId: string;
+  performedByUserName: string;
+
+  reason: string;
+  occurredAt: string;
+
+  ticket: TicketDetailDto;
+}
+
+export interface TicketAuditEventDto {
+  id: number;
+  ticketId: number;
+  eventType: TicketAuditEventType;
+
+  actorName: string | null;
+  actorRole: string | null;
+
+  fieldName: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  note: string | null;
+
+  isPublic: boolean;
+  occurredAt: string;
 }
 
 export interface LookupItemDto {
