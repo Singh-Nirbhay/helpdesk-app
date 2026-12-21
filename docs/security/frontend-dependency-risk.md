@@ -181,3 +181,13 @@ the identified vulnerabilities before production release.
 
 SEC-001 remains open, high priority, unresolved and a
 production release blocker.
+
+## 11. Weekly review — 2026-12-21
+
+- NuGet audit: [actual result]
+- npm production audit: [actual result]
+- npm full audit: [actual severity counts and affected libraries]
+- Dependency baseline: unchanged.
+- Decision: retain the verified Angular 21 baseline under
+  the existing controlled local-development approval.
+- SEC-001: remains open; production release is not approved.
